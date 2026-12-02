@@ -4,6 +4,7 @@
 /build/
 /dist/
 /original/
+/video/
 /BeanQuest-Windows-*.zip
 
 # Personal progress and native test output, wherever the game is launched

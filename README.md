@@ -103,6 +103,14 @@ The chapter's artwork layers are `resources/maker-edit/MAKER-scene.png` and `MAK
 
 ## Tests and local packaging
 
+GitHub Actions checks the Windows x86 build on pushes to `main` and on pull requests. You can run the same compile and link check without an APK or prepared assets:
+
+```powershell
+.\build.bat -CompileOnly -NoPause
+```
+
+A pushed `v*` tag publishes a GitHub Release after the build passes. The ZIP contains the Windows executable, MIT license, and third-party notices. It omits the original APK, extracted assets (including the APK icon), and saves. The original game and its assets remain copyright Kumobius. To run the release executable, follow the APK setup above and run `python tools/prepare.py` and `python tools/prepare_maker_art.py` from the source checkout, then place `BeansQuest.exe` in `bin/` beside `data/`.
+
 With resources already prepared, build and run the isolated regression executable:
 
 ```powershell

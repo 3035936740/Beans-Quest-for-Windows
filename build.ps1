@@ -1,5 +1,5 @@
-# Shared release build for build.bat and build.cmd; explicit tests use a separate executable and saves.
-param([switch]$SkipAssets, [switch]$PrepareAssets, [switch]$Test, [switch]$NoPause, [string]$OutputName = 'BeansQuest.exe', [string]$TestArgument = '--self-test')
+# Shared build for build.bat and build.cmd. CompileOnly builds without runtime assets.
+param([switch]$SkipAssets, [switch]$PrepareAssets, [switch]$CompileOnly, [switch]$Test, [switch]$NoPause, [string]$OutputName = 'BeansQuest.exe', [string]$TestArgument = '--self-test')
 
 $ErrorActionPreference = 'Stop'
 $buildExitCode = 0
@@ -13,8 +13,15 @@ try {
     if ($TestArgument -notmatch '^--self-test(?:-[a-z0-9-]+)?$') {
         throw 'Invalid isolated test selection.'
     }
-    $gameOutput = Join-Path 'bin' $OutputName
-    New-Item -ItemType Directory -Force build,bin,bin/saves | Out-Null
+    if ($SkipAssets -and $PrepareAssets) {
+        throw 'Use either -SkipAssets or -PrepareAssets.'
+    }
+    if ($CompileOnly -and ($SkipAssets -or $PrepareAssets -or $Test)) {
+        throw '-CompileOnly cannot be combined with -SkipAssets, -PrepareAssets or -Test.'
+    }
+    $outputDir = if ($CompileOnly) { 'build/compile-only' } else { 'bin' }
+    $gameOutput = Join-Path $outputDir $OutputName
+    New-Item -ItemType Directory -Force -Path $outputDir | Out-Null
     $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
     if (-not (Test-Path -LiteralPath $vswhere)) {
         throw 'Install Visual Studio with the Desktop development with C++ workload and a Windows SDK.'
@@ -37,54 +44,56 @@ try {
     $env:LIB = "$vc/lib/x86;$sdk/Lib/$sdkVersion/um/x86;$sdk/Lib/$sdkVersion/ucrt/x86"
     $cl = Join-Path $vc 'bin/Hostx64/x86/cl.exe'
     $link = Join-Path $vc 'bin/Hostx64/x86/link.exe'
-    $rc = Get-ChildItem -Path (Join-Path $sdk 'bin/*/x64/rc.exe') | Sort-Object FullName -Descending | Select-Object -First 1 -ExpandProperty FullName
-
-    # Preserve saves from the previous output location; never overwrite a bin save.
-    if (Test-Path -LiteralPath 'dist/BeanQuest/saves') {
-        foreach ($save in Get-ChildItem -LiteralPath 'dist/BeanQuest/saves' -File) {
-            $destination = Join-Path 'bin/saves' $save.Name
-            if (-not (Test-Path -LiteralPath $destination)) {
-                Copy-Item -LiteralPath $save.FullName -Destination $destination
+    if (-not $CompileOnly) {
+        New-Item -ItemType Directory -Force -Path 'bin/saves' | Out-Null
+        # Preserve saves from the previous output location; never overwrite a bin save.
+        if (Test-Path -LiteralPath 'dist/BeanQuest/saves') {
+            foreach ($save in Get-ChildItem -LiteralPath 'dist/BeanQuest/saves' -File) {
+                $destination = Join-Path 'bin/saves' $save.Name
+                if (-not (Test-Path -LiteralPath $destination)) {
+                    Copy-Item -LiteralPath $save.FullName -Destination $destination
+                }
             }
         }
-    }
-    if ($SkipAssets -and $PrepareAssets) {
-        throw 'Use either -SkipAssets or -PrepareAssets.'
-    }
-    if ($SkipAssets) {
-        if (-not (Test-Path -LiteralPath 'bin/data/Media/project.pgame')) {
+        if ($SkipAssets -and -not (Test-Path -LiteralPath 'bin/data/Media/project.pgame')) {
             if (Test-Path -LiteralPath 'dist/BeanQuest/data/Media/project.pgame') {
                 Copy-Item -LiteralPath 'dist/BeanQuest/data' -Destination 'bin/data' -Recurse
             } else {
                 throw 'Prepared assets are missing. Run build.cmd without -SkipAssets first.'
             }
         }
-    }
-    $assetsReady = (Test-Path -LiteralPath 'bin/data/Media/project.pgame') -and
-        (Test-Path -LiteralPath 'bin/data/Media/Font/Vera.ttf') -and
-        (@(Get-ChildItem -LiteralPath 'bin/data/audio' -Filter '*.wav' -ErrorAction SilentlyContinue).Count -ge 33)
-    if ($PrepareAssets -or (-not $SkipAssets -and -not $assetsReady)) {
-        if (-not (Get-Command python -ErrorAction SilentlyContinue)) {
-            throw 'Python 3 is required for asset preparation. With prepared bin/data, use -SkipAssets.'
+        $assetsReady = (Test-Path -LiteralPath 'bin/data/Media/project.pgame') -and
+            (Test-Path -LiteralPath 'bin/data/Media/Font/Vera.ttf') -and
+            (@(Get-ChildItem -LiteralPath 'bin/data/audio' -Filter '*.wav' -ErrorAction SilentlyContinue).Count -ge 33)
+        if ($PrepareAssets -or (-not $SkipAssets -and -not $assetsReady)) {
+            if (-not (Get-Command python -ErrorAction SilentlyContinue)) {
+                throw 'Python 3 is required for asset preparation.'
+            }
+            & python tools/prepare.py
+            if ($LASTEXITCODE -ne 0) {
+                throw 'Asset preparation failed.'
+            }
+        } elseif (-not (Test-Path -LiteralPath 'build/game.ico' -PathType Leaf) -or
+                  -not (Test-Path -LiteralPath 'build/game.rc' -PathType Leaf)) {
+            & python tools/prepare.py --icon-only
+            if ($LASTEXITCODE -ne 0) {
+                throw 'Game icon preparation failed.'
+            }
         }
-        & python tools/prepare.py
+        if ($SkipAssets -and -not $assetsReady) {
+            throw 'Complete runtime assets are missing. Run build.cmd -PrepareAssets first.'
+        }
+        if (Test-Path -LiteralPath 'resources/intro.mp4') {
+            & python tools/prepare_intro.py
+            if ($LASTEXITCODE -ne 0) {
+                throw 'Attract intro preparation failed.'
+            }
+        }
+        # Maker layers are user-editable PNGs; refresh them even when APK extraction is skipped.
+        & python tools/prepare_maker_art.py
         if ($LASTEXITCODE -ne 0) {
-            throw 'Asset preparation failed.'
+            throw 'Maker artwork preparation failed.'
         }
-    }
-    if ($SkipAssets -and -not $assetsReady) {
-        throw 'Complete runtime assets are missing. Run build.cmd -PrepareAssets first.'
-    }
-    if (Test-Path -LiteralPath 'resources/intro.mp4') {
-        & python tools/prepare_intro.py
-        if ($LASTEXITCODE -ne 0) {
-            throw 'Attract intro preparation failed.'
-        }
-    }
-    # Maker layers are user-editable PNGs; refresh them even when APK extraction is skipped.
-    & python tools/prepare_maker_art.py
-    if ($LASTEXITCODE -ne 0) {
-        throw 'Maker artwork preparation failed.'
     }
     $objects = @('build/main.obj','build/runtime.obj')
     New-Item -ItemType Directory -Force build/box2d220 | Out-Null
@@ -111,11 +120,11 @@ try {
         Set-Content -LiteralPath $physicsStamp -Value $physicsSignature -Encoding ASCII
     }
     $objects += @(Get-ChildItem -LiteralPath 'build/box2d220' -Filter '*.obj' | Select-Object -ExpandProperty FullName)
-    if (Test-Path -LiteralPath 'build/game.ico') {
+    if (-not $CompileOnly -and (Test-Path -LiteralPath 'build/game.ico' -PathType Leaf)) {
+        $rc = Get-ChildItem -Path (Join-Path $sdk 'bin/*/x64/rc.exe') | Sort-Object FullName -Descending | Select-Object -First 1 -ExpandProperty FullName
         if (-not $rc) {
             throw 'Windows SDK Resource Compiler (rc.exe) was not found.'
         }
-        '101 ICON "game.ico"' | Set-Content -LiteralPath 'build/game.rc' -Encoding ascii
         & $rc /nologo /fo build/game.res build/game.rc
         if ($LASTEXITCODE -ne 0) {
             throw 'Resource compilation failed.'
@@ -147,17 +156,22 @@ try {
             throw "Release contains a test/diagnostic marker: $marker"
         }
     }
-    # Keep project and third-party license notices beside the runtime.
-    Copy-Item -LiteralPath 'LICENSE','THIRD_PARTY_NOTICES.txt' -Destination 'bin'
-    # Remove development documents left by previous builds.
-    foreach ($document in @('README.md','README_zh.md','NATIVE_REVIEW.md','PORTING_AUDIT.txt')) {
-        $documentOutput = Join-Path 'bin' $document
-        if (Test-Path -LiteralPath $documentOutput -PathType Leaf) {
-            Remove-Item -LiteralPath $documentOutput
+    if (-not $CompileOnly) {
+        # Keep project and third-party license notices beside the runtime.
+        Copy-Item -LiteralPath 'LICENSE','THIRD_PARTY_NOTICES.txt' -Destination 'bin'
+        # Remove development documents left by previous builds.
+        foreach ($document in @('README.md','README_zh.md','NATIVE_REVIEW.md','PORTING_AUDIT.txt')) {
+            $documentOutput = Join-Path 'bin' $document
+            if (Test-Path -LiteralPath $documentOutput -PathType Leaf) {
+                Remove-Item -LiteralPath $documentOutput
+            }
         }
     }
     Write-Host "Built: $(Join-Path $PSScriptRoot $gameOutput)" -ForegroundColor Green
-    Write-Host 'x86, Windows subsystem 5.01, no CRT dependency. Runtime assets: bin/data; saves: bin/saves.'
+    Write-Host 'x86, Windows subsystem 5.01, no CRT dependency.'
+    if (-not $CompileOnly) {
+        Write-Host 'Runtime assets: bin/data; saves: bin/saves.'
+    }
     if ($Test) {
         # Explicit tests use their own executable, working directory and saves.
         # Only runtime assets are shared through a directory junction.

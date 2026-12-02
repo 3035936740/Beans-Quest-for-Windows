@@ -1,10 +1,50 @@
 """Prepare assets from the user's APK. Python/FFmpeg are build tools only."""
 
+import argparse
+import gzip
+import io
 from pathlib import Path
-import shutil, subprocess, zipfile, gzip
+import shutil
+import subprocess
+import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "bin"
+
+
+def prepare_icon(build, archive=None):
+    icon = build / "game.ico"
+    if archive is not None:
+        members = set(archive.namelist())
+        candidates = [
+            f"res/drawable-{density}{suffix}/icon.png"
+            for density in ("xxxhdpi", "xxhdpi", "xhdpi", "hdpi", "mdpi", "ldpi")
+            for suffix in ("-v4", "")
+        ] + ["res/drawable/icon.png"]
+        source = next((name for name in candidates if name in members), None)
+        if source is not None:
+            from PIL import Image
+
+            with Image.open(io.BytesIO(archive.read(source))) as image:
+                image.convert("RGBA").save(
+                    icon, sizes=[(16, 16), (32, 32), (48, 48)], bitmap_format="bmp"
+                )
+
+    if icon.is_file():
+        (build / "game.rc").write_text('101 ICON "game.ico"\n', encoding="ascii")
+    else:
+        print("Warning: No game icon found. Supply Bean's Quest.apk to embed its launcher icon.")
+
+
+def prepare_icon_only():
+    build = ROOT / "build"
+    build.mkdir(exist_ok=True)
+    source = ROOT / "Bean's Quest.apk"
+    if (build / "game.ico").is_file() or not source.is_file():
+        prepare_icon(build)
+        return
+    with zipfile.ZipFile(source) as archive:
+        prepare_icon(build, archive)
 
 
 def main():
@@ -86,20 +126,16 @@ def main():
             check=True,
         )
         source.unlink()
-    try:
-        from PIL import Image
-        import io
-
-        im = Image.open(io.BytesIO(z.read("res/drawable-xhdpi-v4/icon.png"))).convert("RGBA")
-        im.save(ROOT / "build/game.ico", sizes=[(16, 16), (32, 32), (48, 48)], bitmap_format="bmp")
-    except ImportError:
-        pass
-    if (ROOT / "build/game.ico").exists():
-        (ROOT / "build/game.rc").write_text('101 ICON "game.ico"\n', encoding="ascii")
+    prepare_icon(ROOT / "build", z)
     print(
         f"Prepared {count} original resource files and {len(sounds)+len(tracks)} PCM audio files in {OUT}"
     )
 
 
 if __name__ == "__main__":
-    main()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--icon-only", action="store_true", help="Prepare only the executable icon.")
+    if parser.parse_args().icon_only:
+        prepare_icon_only()
+    else:
+        main()

@@ -205,3 +205,8 @@ extern "C" __declspec(naked) void _ftol2_sse() {
     ret
     }
 }
+
+// Some x86 MSVC toolsets call this name for the same x87 conversion.
+extern "C" __declspec(naked) void _ftol2() {
+    __asm { jmp _ftol2_sse }
+}

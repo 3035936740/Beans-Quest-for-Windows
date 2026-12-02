@@ -1,0 +1,59 @@
+name: Windows x86 build
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Compile and link without game assets
+        run: |
+          .\build.bat -CompileOnly -NoPause
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python tools/audit_release.py build/compile-only/BeansQuest.exe
+      - name: Package release executable and notices
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+        run: |
+          Compress-Archive -LiteralPath build/compile-only/BeansQuest.exe, LICENSE, THIRD_PARTY_NOTICES.txt -DestinationPath build/BeanQuest-Windows-x86-exe-only.zip
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+        with:
+          name: windows-x86-release
+          path: build/BeanQuest-Windows-x86-exe-only.zip
+          if-no-files-found: error
+
+  release:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v5
+        with:
+          name: windows-x86-release
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" --verify-tag \
+            --title "Bean's Quest for Windows $GITHUB_REF_NAME" \
+            --notes "$(cat <<'EOF'
+          Unofficial Windows x86 executable with license and third-party notices.
+
+          The original game and its assets are copyright Kumobius. The download contains no APK or extracted game assets. Prepare runtime data from your own lawful copy of the Android game by following the repository README, then place the executable beside the prepared `data` directory.
+          EOF
+          )" \
+            BeanQuest-Windows-x86-exe-only.zip

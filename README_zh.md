@@ -109,6 +109,14 @@ build/                     编译中间文件及测试输出
 
 ## 测试与本地打包
 
+GitHub Actions 会检查推送到 `main` 的提交和 Pull Request 在 Windows x86 下能否编译并链接。本地也可在没有 APK 和已提取资源的情况下执行同一项检查：
+
+```powershell
+.\build.bat -CompileOnly -NoPause
+```
+
+推送 `v*` 标签后，编译通过才会发布 GitHub Release。附带的 ZIP 只包含 Windows 主程序、MIT 许可和第三方声明，不包含原版 APK、提取的资源（包括 APK 图标）或存档。原作及其资源的版权仍归 Kumobius 所有。要运行 Release 主程序，请按上文放好自己合法取得的 APK，在源码目录运行 `python tools/prepare.py` 和 `python tools/prepare_maker_art.py`，再把 `BeansQuest.exe` 放进 `bin/`，与生成的 `data/` 文件夹同级。
+
 资源已准备完成后，可编译并运行独立的回归测试程序：
 
 ```powershell

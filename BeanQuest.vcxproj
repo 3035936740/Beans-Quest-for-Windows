@@ -229,7 +229,6 @@
     <ClInclude Include="src\checks_selector_spike_placement.h" />
     <ClInclude Include="src\checks_spike_placement_native.h" />
     <ClInclude Include="src\force_area_native.h" />
-    <ResourceCompile Include="build\game.rc" Condition="Exists('$(ProjectDir)build\game.rc')" />
     <ClInclude Include="src\checks_wizard_music.h" />
     <ClInclude Include="src\world_select_native.h" />
     <ClInclude Include="src\checks_world_select_native.h" />
@@ -239,6 +238,10 @@
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <Target Name="PrepareRuntimeAssets" BeforeTargets="PrepareForBuild">
     <Exec Command="python &quot;$(ProjectDir)tools\prepare.py&quot;" WorkingDirectory="$(ProjectDir)" Condition="!Exists('$(OutDir)data\Media\project.pgame') Or !Exists('$(OutDir)data\Media\Font\Vera.ttf') Or !Exists('$(OutDir)data\audio\3080012186760326.wav')" />
+    <Exec Command="python &quot;$(ProjectDir)tools\prepare.py&quot; --icon-only" WorkingDirectory="$(ProjectDir)" Condition="!Exists('$(ProjectDir)build\game.ico') Or !Exists('$(ProjectDir)build\game.rc')" />
+    <ItemGroup>
+      <ResourceCompile Include="build\game.rc" Condition="Exists('$(ProjectDir)build\game.ico') And Exists('$(ProjectDir)build\game.rc')" />
+    </ItemGroup>
     <MakeDir Directories="$(OutDir)saves" />
     <Exec Command="python &quot;$(ProjectDir)tools\prepare_maker_art.py&quot;" WorkingDirectory="$(ProjectDir)" />
     <MakeDir Directories="$(OutDir)data\Media\Windows\Maker" />
