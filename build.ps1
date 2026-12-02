@@ -103,9 +103,16 @@ try {
     # Source restoration can preserve an older timestamp while changing bytes.
     # Hash the complete input set so native comparison builds cannot reuse the
     # other implementation's object files merely because its stamp is newer.
-    $physicsHashes = @($physicsSources + $physicsHeaders | Sort-Object FullName | ForEach-Object {
-        $_.FullName.Substring($PSScriptRoot.Length) + '=' + (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash
-    })
+    # Use .NET so this also runs when Windows PowerShell cannot load Get-FileHash.
+    $sha256 = [System.Security.Cryptography.SHA256]::Create()
+    try {
+        $physicsHashes = @($physicsSources + $physicsHeaders | Sort-Object FullName | ForEach-Object {
+            $fileHash = $sha256.ComputeHash([System.IO.File]::ReadAllBytes($_.FullName))
+            $_.FullName.Substring($PSScriptRoot.Length) + '=' + [System.BitConverter]::ToString($fileHash).Replace('-', '')
+        })
+    } finally {
+        $sha256.Dispose()
+    }
     $physicsSignature = "Box2D 2.2.0 x86 CRT-free; MSVC $toolVersion; /O2 /Oi /Gy /Gw /Zc:inline /GS- /Gs9999999 /GR- /EHs-c- /Zl /arch:IA32 /fp:fast /DNDEBUG /D_CRT_SECURE_NO_WARNINGS`n" + ($physicsHashes -join "`n")
     $physicsCachedSignature = if (Test-Path -LiteralPath $physicsStamp) {
         (Get-Content -LiteralPath $physicsStamp -Raw).TrimEnd()
