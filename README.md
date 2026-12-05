@@ -21,6 +21,10 @@ An unofficial C++ reconstruction of Bean's Quest for Windows, intended for learn
 
 The Windows version reached **100% completion** in a manual playthrough. This verifies that 100% completion is achievable. Individual physics details may still differ from the original game.
 
+### A note from the developer
+
+I played through the whole game myself to get that 100%. Every Gold Shoe, every gem, and every axolotl in every stage. Those Gold Shoes were brutal. My hands really hurt by the end, but I'm glad I finished!
+
 ## Copyright and license
 
 Original contributions that BingAlpha is entitled to license are available under the [MIT License](LICENSE), with the notice `Copyright (c) 2026 BingAlpha`.
