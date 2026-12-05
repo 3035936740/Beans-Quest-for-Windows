@@ -164,9 +164,28 @@ void worldSelectNativeChecks() {
     progress.unlocked = stageCount - 1;
     navigate(18006219643615701355ULL);
     activate(page, page.focus);
-    check(
-        screen == SELECT && transitionTime == .35f && transitionDuration == .35f,
-        "The original chapter-card callback opens its selector with the authored350msblack transition rather than the generic220msfade");
+    tickInterface(levelChangeFadeSeconds * .5f);
+    check(screen == WORLD && levelChangeFade.action == LEVEL_CHANGE_NAVIGATE &&
+              levelChangeFade.age == levelChangeFadeSeconds * .5f,
+          "The chapter cards darken progressively before opening the stage selector");
+    tickInterface(levelChangeFadeSeconds * .5f);
+    check(screen == WORLD && levelChangeFade.age == levelChangeFadeSeconds,
+          "The original chapter view is held until the curtain reaches full black");
+    tickInterface(0);
+    check(screen == SELECT && transitionTime == levelChangeFadeSeconds &&
+              transitionDuration == levelChangeFadeSeconds,
+          "The stage selector fades in from full black over 350ms");
+    tickInterface(levelChangeFadeSeconds);
+    cancel();
+    tickInterface(levelChangeFadeSeconds * .5f);
+    check(screen == SELECT && levelChangeFade.action == LEVEL_CHANGE_NAVIGATE &&
+              levelChangeFade.age == levelChangeFadeSeconds * .5f,
+          "Back darkens the stage selector without switching to the chapter view early");
+    tickInterface(levelChangeFadeSeconds * .5f);
+    tickInterface(0);
+    check(screen == WORLD && transitionTime == levelChangeFadeSeconds &&
+              transitionDuration == levelChangeFadeSeconds,
+          "The chapter view fades in over 350ms after returning from the stage selector");
     navigate(18006219643615701355ULL);
     int bossCard = -1;
     for (int i = 0; i < page.level.objectCount; i++)
@@ -174,6 +193,8 @@ void worldSelectNativeChecks() {
             bossCard = i;
     if (bossCard >= 0)
         activate(page, bossCard);
+    tickInterface(levelChangeFadeSeconds);
+    tickInterface(0);
     check(
         bossCard >= 0 && screen == PLAY && current.props.num("bean-world") == 6 &&
             transitionTime == .35f && transitionDuration == .35f,

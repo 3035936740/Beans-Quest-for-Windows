@@ -177,13 +177,15 @@ struct LevelChangeFade {
     LevelChangeAction action;
     u64 target;
     float age;
+    u64 settingsOrigin, settingsFocus;
 };
 LevelChangeFade levelChangeFade;
 
-void beginLevelChange(LevelChangeAction action, u64 target = 0) {
+void beginLevelChange(LevelChangeAction action, u64 target = 0, u64 settingsOrigin = 0,
+                      u64 settingsFocus = 0) {
     if (levelChangeFade.action != LEVEL_CHANGE_NONE)
         return;
-    levelChangeFade = {action, target, 0};
+    levelChangeFade = {action, target, 0, settingsOrigin, settingsFocus};
     transitionTime = 0;
     pointerHeld = false;
     pointerNode = -1;
@@ -1561,8 +1563,13 @@ void tickInterface(float dt) {
                 startStage((int)change.target, false);
             else if (change.action == LEVEL_CHANGE_SELECT)
                 openSelect();
-            else
+            else {
                 navigate(change.target);
+                if (screen == INTRO) {
+                    introMovie.settingsOrigin = change.settingsOrigin;
+                    introMovie.settingsFocus = change.settingsFocus;
+                }
+            }
             transitionTime = transitionDuration = levelChangeFadeSeconds;
             return;
         }
@@ -1654,11 +1661,11 @@ void tickInterface(float dt) {
         page.cameraX = page.homeX;
         page.cameraY = page.homeY;
     }
-    if (screen == SPLASH) {
+    if (screen == SPLASH && levelChangeFade.action == LEVEL_CHANGE_NONE) {
         for (int i = 0; i < page.level.objectCount; i++) {
             const Props *p = page.level.objects[i].behavior("LevelChangeTimerController");
             if (p && page.age >= p->num("time", 1)) {
-                navigate(idnum(p->get("next-level")));
+                beginLevelChange(LEVEL_CHANGE_NAVIGATE, idnum(p->get("next-level")));
                 return;
             }
         }
@@ -1700,8 +1707,7 @@ void activate(UiScene &scene, int index) {
             return;
         const Props *p = o.has("WorldButtonBehaviour") ? o.behavior("WorldButtonBehaviour")
                                                        : o.behavior("WorldLevelButtonBehaviour");
-        navigate(idnum(p->get("level")));
-        transitionTime = transitionDuration = .35f;
+        beginLevelChange(LEVEL_CHANGE_NAVIGATE, idnum(p->get("level")));
         return;
     }
     if (o.has("LevelButtonBehaviour")) {
@@ -1710,16 +1716,7 @@ void activate(UiScene &scene, int index) {
         if (!*id)
             id = p->get("level");
         u64 origin = screen == OPTIONS ? scene.level.id : 0, focus = o.id;
-        u64 target = idnum(id);
-        if ((screen == SELECT && stageById(target) >= 0) || target == 12192614360109026946ULL) {
-            beginLevelChange(LEVEL_CHANGE_NAVIGATE, target);
-            return;
-        }
-        navigate(target);
-        if (origin && screen == INTRO) {
-            introMovie.settingsOrigin = origin;
-            introMovie.settingsFocus = focus;
-        }
+        beginLevelChange(LEVEL_CHANGE_NAVIGATE, idnum(id), origin, focus);
         return;
     }
     if (o.has("MusicToggleBehaviour")) {
@@ -1860,12 +1857,14 @@ UiScene &activeScene() {
 }
 
 void confirm() {
+    if (levelChangeFade.action != LEVEL_CHANGE_NONE)
+        return;
     if (!completionUiReady() || !pauseMenuInputReady())
         return;
     if (screen == PLAY)
         return;
     if (screen == SPLASH) {
-        navigate(12192614360109026946ULL);
+        beginLevelChange(LEVEL_CHANGE_NAVIGATE, 12192614360109026946ULL);
         return;
     }
     if (screen == INTRO) {

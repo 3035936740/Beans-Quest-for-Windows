@@ -18,6 +18,40 @@ void captureCase(const char *file) {
 
 void levelChangeFadeChecks() {
     const float half = levelChangeFadeSeconds * .5f;
+    navigate(9740832380187429308ULL);
+    tickInterface(60);
+    const u64 splashTarget = levelChangeFade.target;
+    tickInterface(half);
+    check(screen == SPLASH && levelChangeFade.age == half,
+          "The authored splash timer starts a fade before leaving the splash");
+    tickInterface(half);
+    tickInterface(0);
+    check(splashTarget && page.level.id == splashTarget && transitionTime == levelChangeFadeSeconds,
+          "The splash timer's destination fades in from black");
+
+    navigate(titleAttractTitle);
+    int settings = -1;
+    for (int i = 0; i < page.level.objectCount; i++) {
+        const Props *button = page.level.objects[i].behavior("LevelButtonBehaviour");
+        if (!button)
+            continue;
+        const char *target = button->get("level-desktop");
+        if (!*target)
+            target = button->get("level");
+        if (idnum(target) == 610822198339107ULL) {
+            settings = i;
+            break;
+        }
+    }
+    activate(page, settings);
+    tickInterface(half);
+    check(screen == TITLE && levelChangeFade.age == half,
+          "The Settings button fades out the title instead of changing immediately");
+    tickInterface(half);
+    tickInterface(0);
+    check(screen == OPTIONS && transitionTime == levelChangeFadeSeconds,
+          "Settings fades in after the title reaches black");
+
     navigate(worldScenes[0]);
     check(screen == SELECT && page.focus >= 0, "First chapter opens its stage selector");
     int first = -1;

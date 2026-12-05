@@ -977,6 +977,7 @@ extern "C" void WINAPI start() {
         if (contains(commandLine, "--self-test-level-change-fade")) {
             initInterface();
             levelChangeFadeChecks();
+            worldSelectNativeChecks();
             titleIdleRuntimeChecks();
             shutdownAudio();
             ExitProcess(failures ? 1 : 0);

@@ -47,7 +47,15 @@ void introChecks() {
     }
     check(introButton >= 0, "Settings retains its authored Watch Intro button");
     if (introButton >= 0) {
-        activate(page, introButton);
+        auto watchIntro = [&]() {
+            activate(page, introButton);
+            tickInterface(levelChangeFadeSeconds * .5f);
+            check(screen == OPTIONS && levelChangeFade.age == levelChangeFadeSeconds * .5f,
+                  "Watch Intro darkens Settings before opening the player");
+            tickInterface(levelChangeFadeSeconds * .5f);
+            tickInterface(0);
+        };
+        watchIntro();
         check(
             screen == INTRO && introMovie.status == INTRO_PLAYING && introActive() &&
                 eq(introMovie.path, "data/Media/Movies/intro.mp4"),
@@ -91,20 +99,20 @@ void introChecks() {
                   musicClip.frames > 0,
               "Natural Watch Intro return restores the Watch Intro focus and menu music");
         navigate(610822198339107ULL);
-        activate(page, introButton);
+        watchIntro();
         confirm();
         check(
             screen == OPTIONS && !introActive() && page.focus == introButton,
             "Accepting during Settings Watch Intro returns to the same Settings button instead of chapter selection");
         navigate(610822198339107ULL);
-        activate(page, introButton);
+        watchIntro();
         cancel();
         check(
             screen == OPTIONS && !introActive() && page.focus == introButton,
             "Cancelling the actual settings MP4 releases its player and returns to the same Settings button");
         musicEnabled = false;
         navigate(610822198339107ULL);
-        activate(page, introButton);
+        watchIntro();
         confirm();
         check(screen == OPTIONS && !introActive() && musicClip.frames == 0,
               "Settings movie return respects disabled music rather than restarting menu music");
