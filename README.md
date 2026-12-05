@@ -17,6 +17,10 @@ An unofficial C++ reconstruction of Bean's Quest for Windows, intended for learn
 - Type `SKELETONKEY` on the title screen to unlock all stages and **Maker**.
 - Movement feel, collision behavior, and physics aim to match the original game as closely as possible.
 
+## Manual playtesting
+
+The Windows version reached **100% completion** in a manual playthrough. This verifies that 100% completion is achievable. Individual physics details may still differ from the original game.
+
 ## Copyright and license
 
 Original contributions that BingAlpha is entitled to license are available under the [MIT License](LICENSE), with the notice `Copyright (c) 2026 BingAlpha`.
