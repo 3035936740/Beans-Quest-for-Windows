@@ -8,6 +8,7 @@ An unofficial C++ reconstruction of Bean's Quest for Windows, intended for learn
 
 - Fixed an invisible wall in the chapter 5 menu preview and visible seams where its background tiles meet.
 - Fixed a bug where Fish could push other enemies into walls. When the collision check detects an enemy being crushed against a wall, the enemy is defeated.
+- Fixed an original game bug in stage 2-9 where the jumping frog's idle animation failed to play after it fell into water.
 - The intro plays automatically after 30 seconds of inactivity on the title screen.
 - Clearing a stage within its Gold Shoe jump limit displays the Gold Shoe result screen.
 - Keyboard bindings can be customized.
