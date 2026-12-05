@@ -16,6 +16,66 @@ void captureCase(const char *file) {
     capture(file);
 }
 
+void levelChangeFadeChecks() {
+    const float half = levelChangeFadeSeconds * .5f;
+    navigate(worldScenes[0]);
+    check(screen == SELECT && page.focus >= 0, "First chapter opens its stage selector");
+    int first = -1;
+    for (int i = 0; i < page.level.objectCount; i++)
+        if (page.nodes[i].stage == 0) {
+            first = i;
+            break;
+        }
+    activate(page, first);
+    tickInterface(half);
+    check(screen == SELECT && levelChangeFade.action == LEVEL_CHANGE_NAVIGATE &&
+              levelChangeFade.age == half, "Entering a stage first darkens the current selector");
+    keyPressed(VK_ESCAPE);
+    tickInterface(half);
+    check(screen == SELECT && levelChangeFade.age == levelChangeFadeSeconds,
+          "The selector reaches full black before the stage changes");
+    tickInterface(0);
+    check(screen == PLAY && currentStage == 0 && transitionTime == levelChangeFadeSeconds,
+          "The selected stage starts under an opaque curtain");
+    tickInterface(half);
+    check(transitionTime == half, "The new stage fades in linearly");
+    tickInterface(half);
+    check(transitionTime == 0, "The curtain clears at the end of the stage fade");
+
+    const char *buttons[] = {"LevelCompleteRestartButton", "LevelCompleteContinueButton",
+                             "LevelSelectButton"};
+    int stageBefore = currentStage;
+    for (int b = 0; b < 3; b++) {
+        screen = COMPLETE;
+        int node = -1;
+        for (int i = 0; i < hudScene.level.objectCount; i++)
+            if (hudScene.level.objects[i].has(buttons[b])) {
+                node = i;
+                break;
+            }
+        activate(hudScene, node);
+        tickInterface(levelChangeFadeSeconds);
+        check(screen == COMPLETE && levelChangeFade.action != LEVEL_CHANGE_NONE &&
+                  levelChangeFade.age == levelChangeFadeSeconds,
+              "Each results button keeps the results visible until full black");
+        tickInterface(0);
+        check(transitionTime == levelChangeFadeSeconds &&
+                  (b == 0 ? screen == PLAY && currentStage == stageBefore :
+                   b == 1 ? screen == PLAY && currentStage != stageBefore : screen == SELECT),
+              "Restart, continue and level selection each fade in from black");
+    }
+    navigate(18006219643615701355ULL);
+    cancel();
+    if (levelChangeFade.action == LEVEL_CHANGE_NONE)
+        cancel();
+    tickInterface(levelChangeFadeSeconds);
+    check(screen != TITLE && levelChangeFade.action != LEVEL_CHANGE_NONE,
+          "Returning to the title keeps the previous scene until black");
+    tickInterface(0);
+    check(screen == TITLE && transitionTime == levelChangeFadeSeconds,
+          "The title screen fades in from black");
+}
+
 void audiovisualChecks() {
     const float dt = 1 / 120.0f;
     interfaceEnabled = false;

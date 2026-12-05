@@ -168,6 +168,26 @@ void resetPauseInterfaceNative() {
 
 bool running = true, fullscreen, keys[256], turbo;
 float transitionTime, transitionDuration = 0.22f;
+// LevelButton, LevelCompleteContinueButton and LevelCompleteRestartButton
+// pass opaque black and two 0.35s durations to Project::ChangeLevel.
+const float levelChangeFadeSeconds = .35f;
+enum LevelChangeAction { LEVEL_CHANGE_NONE, LEVEL_CHANGE_NAVIGATE, LEVEL_CHANGE_SELECT,
+                         LEVEL_CHANGE_START };
+struct LevelChangeFade {
+    LevelChangeAction action;
+    u64 target;
+    float age;
+};
+LevelChangeFade levelChangeFade;
+
+void beginLevelChange(LevelChangeAction action, u64 target = 0) {
+    if (levelChangeFade.action != LEVEL_CHANGE_NONE)
+        return;
+    levelChangeFade = {action, target, 0};
+    transitionTime = 0;
+    pointerHeld = false;
+    pointerNode = -1;
+}
 int selectedWorld = 1;
 Screen optionReturn = TITLE;
 int resolutionChoice = DEFAULT_WINDOW_RESOLUTION;
@@ -620,6 +640,7 @@ bool selectorAwardObject(const Object &object) {
 
 // Switch menu scene and focus together; screen-specific transitions keep their own return destination.
 void navigate(u64 id) {
+    levelChangeFade = {};
     worldSelectPointerNative = WorldSelectPointerNative{};
     titleAttractReset();
     introClose();
@@ -1415,7 +1436,9 @@ void render() {
     if (endingCreditsFade > 0)
         box(0, 0, viewW, viewH, 1, 1, 1,
             clamp(endingCreditsFade / maxf(0.001f, endingCreditsFadeDuration), 0, 1));
-    if (transitionTime > 0)
+    if (levelChangeFade.action != LEVEL_CHANGE_NONE)
+        box(0, 0, viewW, viewH, 0, 0, 0, levelChangeFade.age / levelChangeFadeSeconds);
+    else if (transitionTime > 0)
         box(0, 0, viewW, viewH, 0, 0, 0, transitionTime / maxf(0.001f, transitionDuration));
     if (respawnAlpha(respawnTransition) > 0)
         box(0, 0, viewW, viewH, 0, 0, 0, respawnAlpha(respawnTransition));
@@ -1530,6 +1553,21 @@ void tickUiPlayfield(UiScene &s, float dt, bool carryBean = true) {
 void tickInterface(float dt) {
     if (titleAttractBusy())
         return;
+    if (levelChangeFade.action != LEVEL_CHANGE_NONE) {
+        if (levelChangeFade.age >= levelChangeFadeSeconds) {
+            LevelChangeFade change = levelChangeFade;
+            levelChangeFade = {};
+            if (change.action == LEVEL_CHANGE_START)
+                startStage((int)change.target, false);
+            else if (change.action == LEVEL_CHANGE_SELECT)
+                openSelect();
+            else
+                navigate(change.target);
+            transitionTime = transitionDuration = levelChangeFadeSeconds;
+            return;
+        }
+        levelChangeFade.age = minf(levelChangeFade.age + dt, levelChangeFadeSeconds);
+    }
     if (screen == MAKER_EDIT || screen == MAKER_BROWSE) {
         if (transitionTime > 0)
             transitionTime = maxf(0, transitionTime - dt);
@@ -1644,6 +1682,8 @@ void tickInterface(float dt) {
 
 // Dispatch authored button behavior centrally so keyboard and pointer activation follow the same path.
 void activate(UiScene &scene, int index) {
+    if (levelChangeFade.action != LEVEL_CHANGE_NONE)
+        return;
     if ((&scene == &hudScene && (!completionUiReady() || !pauseMenuInputReady())) || index < 0 ||
         index >= scene.level.objectCount)
         return;
@@ -1670,7 +1710,12 @@ void activate(UiScene &scene, int index) {
         if (!*id)
             id = p->get("level");
         u64 origin = screen == OPTIONS ? scene.level.id : 0, focus = o.id;
-        navigate(idnum(id));
+        u64 target = idnum(id);
+        if ((screen == SELECT && stageById(target) >= 0) || target == 12192614360109026946ULL) {
+            beginLevelChange(LEVEL_CHANGE_NAVIGATE, target);
+            return;
+        }
+        navigate(target);
         if (origin && screen == INTRO) {
             introMovie.settingsOrigin = origin;
             introMovie.settingsFocus = focus;
@@ -1710,21 +1755,38 @@ void activate(UiScene &scene, int index) {
         return;
     }
     if (o.has("LevelCompleteRestartButton")) {
+        if (!makerRun.active) {
+            beginLevelChange(LEVEL_CHANGE_START, currentStage);
+            return;
+        }
         screen = PLAY;
         respawnBegin(respawnTransition, RESPAWN_RESTART);
         return;
     }
     if (o.has("LevelSelectButton")) {
-        openSelect();
+        if (makerRun.active)
+            openSelect();
+        else
+            beginLevelChange(LEVEL_CHANGE_SELECT);
         return;
     }
     if (o.has("LevelCompleteContinueButton")) {
         if (makerRun.active)
             makerExitPlay();
-        else if (currentStage + 1 < stageCount)
-            startStage(currentStage + 1);
-        else
-            navigate(137502285691ULL);
+        else {
+            u64 next = idnum(current.props.get("next-level-to-show"));
+            if (!next)
+                next = idnum(current.props.get("next-level"));
+            int nextStage = stageById(next);
+            if (nextStage >= 0)
+                beginLevelChange(LEVEL_CHANGE_START, nextStage);
+            else if (next && levelById(next))
+                beginLevelChange(LEVEL_CHANGE_NAVIGATE, next);
+            else if (currentStage + 1 < stageCount)
+                beginLevelChange(LEVEL_CHANGE_START, currentStage + 1);
+            else
+                beginLevelChange(LEVEL_CHANGE_NAVIGATE, 137502285691ULL);
+        }
         return;
     }
     if (o.has("QuitButtonBehaviour")) {
@@ -1823,6 +1885,8 @@ void confirm() {
 }
 
 void cancel() {
+    if (levelChangeFade.action != LEVEL_CHANGE_NONE)
+        return;
     if (!completionUiReady())
         return;
     if (screen == INTRO) {
@@ -1842,7 +1906,10 @@ void cancel() {
         return;
     }
     if (screen == COMPLETE) {
-        openSelect();
+        if (makerRun.active)
+            openSelect();
+        else
+            beginLevelChange(LEVEL_CHANGE_SELECT);
         return;
     }
     UiScene &s = activeScene();
@@ -1861,7 +1928,7 @@ void cancel() {
         running = false;
         return;
     }
-    navigate(12192614360109026946ULL);
+    beginLevelChange(LEVEL_CHANGE_NAVIGATE, 12192614360109026946ULL);
 }
 
 void moveFocus(const char *direction) {
@@ -1909,6 +1976,8 @@ void moveFocus(const char *direction) {
 }
 
 void keyPressed(int key) {
+    if (levelChangeFade.action != LEVEL_CHANGE_NONE && key != VK_F11)
+        return;
     if (titleAttractInput())
         return;
     if (endingScene.active && key != VK_F11)
@@ -2017,6 +2086,8 @@ void keyPressed(int key) {
 }
 
 void mouseInterface(float x, float y, bool click) {
+    if (levelChangeFade.action != LEVEL_CHANGE_NONE)
+        return;
     if (!click && makerPointerMove(x, y))
         return;
     titleAttractPointerActivity(x, y, click);
@@ -2080,6 +2151,8 @@ int pointerHit(float x, float y) {
 }
 
 void pointerDown(float x, float y) {
+    if (levelChangeFade.action != LEVEL_CHANGE_NONE)
+        return;
     if (makerPointerDown(x, y, 0))
         return;
     if (titleAttractInput()) {

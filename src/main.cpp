@@ -974,6 +974,13 @@ extern "C" void WINAPI start() {
         CreateDirectoryA("test-output", 0);
         CreateDirectoryA(saveRoot, 0);
         initAudio(soundFiles, false);
+        if (contains(commandLine, "--self-test-level-change-fade")) {
+            initInterface();
+            levelChangeFadeChecks();
+            titleIdleRuntimeChecks();
+            shutdownAudio();
+            ExitProcess(failures ? 1 : 0);
+        }
         if (contains(commandLine, "--self-test-maker-layout")) {
             initInterface();
             makerLayoutPreviews();

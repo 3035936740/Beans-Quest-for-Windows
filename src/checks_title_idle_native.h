@@ -73,6 +73,10 @@ void titleIdleRuntimeChecks() {
         titleAttract.idle = 29.75f;
         titleAttract.unavailable = true;
         cancel();
+        if (levelChangeFade.action != LEVEL_CHANGE_NONE) {
+            tickInterface(levelChangeFadeSeconds);
+            tickInterface(0);
+        }
         returns &= screen == TITLE && titleAttract.idle == 0 && !titleAttract.unavailable;
         titleAttractRuntimeFrame(29.75, true);
         returns &= !titleAttractBusy();
