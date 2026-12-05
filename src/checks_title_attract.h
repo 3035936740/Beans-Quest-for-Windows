@@ -175,7 +175,7 @@ void titleAttractChecks() {
                 after ^= hashBytes(&page.nodes[nodes[i]].rect, sizeof(Rect));
             check(
                 after == rects && titleAttract.idle == 0 && !titleAttractBusy(),
-                "Title presentation never mutates authored bounds or advances the separate fifteen-second idle timer");
+                "Title presentation never mutates authored bounds or advances the separate thirty-second idle timer");
             page.age = oldAge;
         }
     }
@@ -236,38 +236,38 @@ void titleAttractChecks() {
             "Returning the menu fade to zero restores the same original title pixels with no residual black mask");
         page.age = oldAge;
         transitionTime = oldTransition;
-        titleAttractRuntimeFrame(15, false);
+        titleAttractRuntimeFrame(30, false);
         bool first = titleAttract.phase == ATTRACT_TITLE_OUT && titleAttract.black > 0 &&
                      titleAttract.black < .1f && !introActive();
         titleAttractRuntimeFrame(10, false);
         check(
             first && titleAttract.phase == ATTRACT_TITLE_OUT && titleAttract.black < .2f &&
                 !introActive(),
-            "Long background frames count toward fifteen-second inactivity but cannot skip either the first or following visible black-fade frames");
+            "Long background frames count toward thirty-second inactivity but cannot skip either the first or following visible black-fade frames");
         navigate(titleAttractTitle);
     }
-    titleAttractAdvance(14.9f, true, false);
-    check(titleAttract.phase == ATTRACT_IDLE && titleAttract.idle > 14 && !introActive(),
-          "Title remains interactive before the15-second attract idle threshold");
+    titleAttractAdvance(29.9f, true, false);
+    check(titleAttract.phase == ATTRACT_IDLE && titleAttract.idle > 29 && !introActive(),
+          "Title remains interactive before the 30-second attract idle threshold");
     keyPressed('Q');
     check(titleAttract.idle == 0 && titleAttract.phase == ATTRACT_IDLE && page.focus == focus,
           "Even an unbound title key resets idle without navigating or starting a movie");
-    titleAttract.idle = 14.9f;
+    titleAttract.idle = 29.9f;
     titleAttractAdvance(1, true, true);
     check(titleAttract.idle == 0 && !titleAttractBusy(),
           "Held title input prevents attract playback instead of timing out beneath the player");
-    titleAttract.idle = 14.9f;
+    titleAttract.idle = 29.9f;
     titleAttractAdvance(.2f, false, false);
     check(
-        titleAttract.phase == ATTRACT_TITLE_OUT && titleAttract.idle > 15,
-        "An unfocused title reaches its fifteen-second idle threshold and begins the movie transition");
+        titleAttract.phase == ATTRACT_TITLE_OUT && titleAttract.idle > 30,
+        "An unfocused title reaches its thirty-second idle threshold and begins the movie transition");
     titleAttractReset();
     screen = SELECT;
     titleAttractAdvance(30, true, false);
     check(!titleAttractBusy() && titleAttract.idle == 0,
           "The idle movie is restricted to Title and never starts in level selection or gameplay");
     screen = TITLE;
-    titleAttract.idle = 14.9f;
+    titleAttract.idle = 29.9f;
     titleAttractAdvance(.2f, true, false);
     check(titleAttract.phase == ATTRACT_TITLE_OUT && titleAttract.black > 0 &&
               titleAttract.black < 1 && musicGain > 0 && musicGain < 1 && !introActive(),
@@ -277,7 +277,7 @@ void titleAttractChecks() {
     check(screen == TITLE && !titleAttractBusy() && running == oldRunning && musicGain == 1 &&
               !introActive(),
           "Input during title fade cancels the demo and cannot also quit the game");
-    titleAttract.idle = 14.9f;
+    titleAttract.idle = 29.9f;
     titleAttractAdvance(.2f, true, false);
     attractTestAdvance(.65f);
     bool opened = titleAttract.phase == ATTRACT_MOVIE_IN && screen == INTRO && introActive() &&
@@ -316,7 +316,7 @@ void titleAttractChecks() {
                 page.focus == focus && running == oldRunning && musicGain == 1,
             "Repeated keys and clicks finish one black transition back to the same title without quitting or starting a game");
     }
-    titleAttract.idle = 14.9f;
+    titleAttract.idle = 29.9f;
     titleAttractAdvance(.2f, true, false);
     attractTestAdvance(1.2f);
     bool live = introActive() && screen == INTRO;
@@ -334,7 +334,7 @@ void titleAttractChecks() {
     attractTestAdvance(1.3f);
     check(screen == TITLE && !titleAttractBusy() && titleAttract.idle < 1 && musicGain == 1,
           "A completed movie returns to Title and begins a fresh full idle interval");
-    titleAttract.idle = 14.9f;
+    titleAttract.idle = 29.9f;
     titleAttractAdvance(.2f, true, false);
     attractTestAdvance(.65f);
     navigate(18006219643615701355ULL);

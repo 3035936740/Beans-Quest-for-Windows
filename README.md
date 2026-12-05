@@ -4,6 +4,18 @@ English | [简体中文](README_zh.md)
 
 An unofficial C++ reconstruction of Bean's Quest for Windows, intended for learning and technical reference. The original game was created by Kumobius. This project is not an official Kumobius release.
 
+## Original game fixes and Windows improvements
+
+- Fixed an invisible wall in the chapter 5 menu preview and visible seams where its background tiles meet.
+- Fixed a bug where Fish could push other enemies into walls. When the collision check detects an enemy being crushed against a wall, the enemy is defeated.
+- The intro plays automatically after 30 seconds of inactivity on the title screen.
+- Clearing a stage within its Gold Shoe jump limit displays the Gold Shoe result screen.
+- Keyboard bindings can be customized.
+- Drag the window edges to resize it. The game view and HUD adapt to the new window size, and level backgrounds extend to fill the visible area, including in widescreen layouts.
+- Create and playtest custom levels in **Maker** mode.
+- Type `SKELETONKEY` on the title screen to unlock all stages and **Maker**.
+- Movement feel, collision behavior, and physics aim to match the original game as closely as possible.
+
 ## Copyright and license
 
 Original contributions that BingAlpha is entitled to license are available under the [MIT License](LICENSE), with the notice `Copyright (c) 2026 BingAlpha`.

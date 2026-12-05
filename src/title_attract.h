@@ -21,7 +21,7 @@ struct TitleAttractState {
 };
 
 TitleAttractState titleAttract;
-const float titleAttractIdleSeconds = 15, titleAttractFadeSeconds = .6f;
+const float titleAttractIdleSeconds = 30, titleAttractFadeSeconds = .6f;
 const u64 titleAttractMenuMusic = 3080012186760326ULL, titleAttractTitle = 12192614360109026946ULL;
 
 bool titleAttractBusy() {
