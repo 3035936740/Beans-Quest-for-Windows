@@ -26,7 +26,7 @@ enum MakerBrowserCommand {
 struct MakerBrowser {
     MakerHeader heads[MAKER_SLOTS];
     bool exists[MAKER_SLOTS];
-    int selected, page;
+    int selected, page, themeFocus;
     int confirm, confirmFocus; // slot awaiting delete confirmation (-1 none); 1 focuses Delete
     float age, mouseX, mouseY, lastClick, lastClickX, lastClickY;
     bool themePicker, loading, rendered;
@@ -39,8 +39,8 @@ MakerLevel makerPlayCourse, makerCopyCourse;
 void makerStartCourse(int slot);
 void makerEditCourse(int slot, bool fresh, int theme);
 void makerLeaveBrowser();
-void makerLoadChapterArtwork();
-extern Texture makerCardTitleTexture;
+Rect makerTitleRect(Vec center, float maxWidth, float maxHeight);
+void makerDrawTitle(Rect r);
 
 // Course photos: the opening screen of each course on the page, drawn with its own bricks and
 // items. Only the pieces around the start are kept, and one course is read per frame.
@@ -163,33 +163,6 @@ void brBadges(const MakerHeader &h, float x, float y, float size) {
         drawActor(axolotl, mkBox(x, y, size, size), h.axolotl ? "on" : "off", 0);
 }
 
-// The chapter's MAKER logo, cut from the illustrated title layer of the world select card.
-void brDrawLogo(float cx, float cy, float height) {
-    makerLoadChapterArtwork();
-    const Texture &t = makerCardTitleTexture;
-    if (!t.gl)
-        return;
-    // Bounds of the lettering on the 832x1024 canvas.
-    const float l = 54, top = 60, r = 757, bottom = 278;
-    float w = height * (r - l) / (bottom - top);
-    glEnable(GL_TEXTURE_2D);
-    glBindTexture(GL_TEXTURE_2D, t.gl);
-    // The painted logo is shown well below its source size, so filter it smoothly.
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-    glColor4f(1, 1, 1, 1);
-    glBegin(GL_QUADS);
-    glTexCoord2f(l / t.width, bottom / t.height);
-    glVertex2f(cx - w * 0.5f, cy - height * 0.5f);
-    glTexCoord2f(r / t.width, bottom / t.height);
-    glVertex2f(cx + w * 0.5f, cy - height * 0.5f);
-    glTexCoord2f(r / t.width, top / t.height);
-    glVertex2f(cx + w * 0.5f, cy + height * 0.5f);
-    glTexCoord2f(l / t.width, top / t.height);
-    glVertex2f(cx - w * 0.5f, cy + height * 0.5f);
-    glEnd();
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-}
-
 // Slot number in yellow on a black capsule, like the pause captions.
 Rect brNumber(int slot, float x, float y, float h, float alpha = 1) {
     char text[8];
@@ -258,9 +231,10 @@ void brCardAward(int slot, Rect r) {
 // A theme choice: the normal green button recoloured in code, with its original world logo.
 void brThemeChoice(MakerButton &btn) {
     MakerBrowser &b = makerBrowser;
-    bool hover = mkInside(btn.r, b.mouseX, b.mouseY), held = hover && mkKeyDown(VK_LBUTTON);
+    bool held = mkInside(btn.r, b.mouseX, b.mouseY) && mkKeyDown(VK_LBUTTON);
+    bool focused = btn.arg == b.themeFocus;
     float h = btn.r.t - btn.r.b;
-    mkButtonArt(btn.r, held, hover, btn.disabled, btn.arg);
+    mkButtonArt(btn.r, held, focused, btn.disabled, btn.arg);
     char key[4];
     wsprintfA(key, "%d", btn.arg);
     Rect pill = mkBox(btn.r.l + 6, (btn.r.b + btn.r.t) * 0.5f - 6, 14, 12);
@@ -268,7 +242,7 @@ void brThemeChoice(MakerButton &btn) {
     mkTextCentered((pill.l + pill.r) * 0.5f, (pill.b + pill.t) * 0.5f, key, 7.5f, 0xffee33ff, true);
     mkSpriteFit(MKART_WORLD_TITLE[btn.arg], "",
                 Rect{pill.r + 6, btn.r.b + 3, btn.r.r - pill.r + btn.r.l - 6, btn.r.t - 3});
-    if (hover)
+    if (focused)
         mkBrackets(Rect{btn.r.l - 2, btn.r.b - 2, btn.r.r + 2, btn.r.t + 2}, minf(6, h * 0.3f));
 }
 
@@ -285,12 +259,16 @@ void brRender() {
     float margin = 10, headerH = clamp(viewH * 0.17f, 44, 66), cy = viewH - headerH * 0.5f;
     MakerButton *back = b.buttons.add(mkBox(margin - 4, cy - 18, 36, 36), BCMD_BACK, 0);
     mkDrawIcon(*back, MKART_BACK, b.mouseX, b.mouseY);
-    brDrawLogo(viewW * 0.5f, cy, headerH - 8);
     char text[64];
     int pages = MAKER_SLOTS / MAKER_PAGE;
     wsprintfA(text, "%d / %d", b.page + 1, pages);
     float arrow = 24, pw = mkTextWidth(text, 9, true) + 16;
     float x = viewW - margin - arrow * 2 - pw - 4;
+    // Reserve the same clearance on either side so the logo stays centered.
+    float cx = viewW * .5f;
+    float clearance = minf(cx - back->r.r, x - cx) - 10;
+    if (clearance > 0)
+        makerDrawTitle(makerTitleRect(v(cx, cy), minf(174, 2 * clearance), minf(44, headerH - 14)));
     MakerButton *prev = b.buttons.add(mkBox(x, cy - arrow * 0.5f, arrow, arrow), BCMD_PAGE, 0, -1);
     mkDrawArrow(*prev, true, b.mouseX, b.mouseY);
     Rect pill = mkBox(prev->r.r + 2, cy - 7, pw, 14);
@@ -427,6 +405,11 @@ int brNextEmpty(int from) {
     return -1;
 }
 
+void brOpenThemePicker() {
+    makerBrowser.themeFocus = 1;
+    makerBrowser.themePicker = true;
+}
+
 void brCommand(int id, int arg) {
     MakerBrowser &b = makerBrowser;
     int slot = b.selected;
@@ -440,7 +423,7 @@ void brCommand(int id, int arg) {
             if (b.exists[arg])
                 makerStartCourse(arg);
             else
-                b.themePicker = true;
+                brOpenThemePicker();
         }
         break;
     }
@@ -454,7 +437,7 @@ void brCommand(int id, int arg) {
         break;
     case BCMD_NEW:
         if (!b.exists[slot])
-            b.themePicker = true;
+            brOpenThemePicker();
         break;
     case BCMD_THEME:
         b.themePicker = false;
@@ -526,8 +509,14 @@ void brCommand(int id, int arg) {
 }
 
 void brMouseMove(float x, float y) {
-    makerBrowser.mouseX = x;
-    makerBrowser.mouseY = y;
+    MakerBrowser &b = makerBrowser;
+    if (b.themePicker && (x != b.mouseX || y != b.mouseY)) {
+        const MakerButton *button = b.buttons.hit(x, y);
+        if (button && button->id == BCMD_THEME)
+            b.themeFocus = button->arg;
+    }
+    b.mouseX = x;
+    b.mouseY = y;
 }
 
 void brMouseDown(float x, float y, int button) {
@@ -561,10 +550,16 @@ bool brKey(int key) {
         return true;
     }
     if (b.themePicker) {
-        if (key >= '1' && key <= '5')
+        if (key == VK_UP && b.themeFocus > 1)
+            b.themeFocus--;
+        else if (key == VK_DOWN && b.themeFocus < 5)
+            b.themeFocus++;
+        else if (key == VK_RETURN || key == VK_SPACE)
+            brCommand(BCMD_THEME, b.themeFocus);
+        else if (key >= '1' && key <= '5')
             brCommand(BCMD_THEME, key - '0');
         else if (key == VK_ESCAPE || key == VK_BACK)
-            b.themePicker = false;
+            brCommand(BCMD_THEME_CANCEL, 0);
         return true;
     }
     int slot = b.selected;
@@ -592,7 +587,7 @@ bool brKey(int key) {
         if (b.exists[slot])
             makerStartCourse(slot);
         else
-            b.themePicker = true;
+            brCommand(BCMD_NEW, 0);
         break;
     case 'E':
         brCommand(BCMD_EDIT, 0);

@@ -96,6 +96,74 @@ void centered(float y, const char *s, float h = 12, float r = 1, float g = 1, fl
     text(viewW * 0.5f - lstrlenA(s) * h * 0.25f, y, s, h, r, g, b);
 }
 
+// Compatibility-profile fragment shader: the fixed pipeline supplies UV and vertex colour.
+typedef void (APIENTRY *UseSpriteProgram)(GLuint);
+UseSpriteProgram usePotionProgram;
+GLuint beanPotionProgram;
+
+template <typename T> T spriteShaderProc(const char *name) {
+    PROC proc = wglGetProcAddress(name);
+    UINT_PTR address = (UINT_PTR)proc;
+    return address <= 3 || address == (UINT_PTR)-1 ? 0 : (T)proc;
+}
+
+GLuint createBeanPotionProgram() {
+    auto createShader = spriteShaderProc<GLuint (APIENTRY *)(GLenum)>("glCreateShader");
+    auto shaderSource = spriteShaderProc<void (APIENTRY *)(GLuint, GLsizei, const char *const *, const GLint *)>("glShaderSource");
+    auto compileShader = spriteShaderProc<void (APIENTRY *)(GLuint)>("glCompileShader");
+    auto getShader = spriteShaderProc<void (APIENTRY *)(GLuint, GLenum, GLint *)>("glGetShaderiv");
+    auto deleteShader = spriteShaderProc<void (APIENTRY *)(GLuint)>("glDeleteShader");
+    auto createProgram = spriteShaderProc<GLuint (APIENTRY *)()>("glCreateProgram");
+    auto attachShader = spriteShaderProc<void (APIENTRY *)(GLuint, GLuint)>("glAttachShader");
+    auto linkProgram = spriteShaderProc<void (APIENTRY *)(GLuint)>("glLinkProgram");
+    auto getProgram = spriteShaderProc<void (APIENTRY *)(GLuint, GLenum, GLint *)>("glGetProgramiv");
+    auto deleteProgram = spriteShaderProc<void (APIENTRY *)(GLuint)>("glDeleteProgram");
+    usePotionProgram = spriteShaderProc<UseSpriteProgram>("glUseProgram");
+    if (!createShader || !shaderSource || !compileShader || !getShader || !deleteShader ||
+        !createProgram || !attachShader || !linkProgram || !getProgram || !deleteProgram ||
+        !usePotionProgram)
+        return 0;
+
+    const char *source = R"GLSL(#version 110
+uniform sampler2D sprite;
+void main() {
+    vec4 texel = texture2D(sprite, gl_TexCoord[0].st);
+    float value = max(texel.r, max(texel.g, texel.b));
+    float low = min(texel.r, min(texel.g, texel.b));
+    float chroma = value - low;
+    // Shift the purple liquid and its highlights to a deep emerald hue.
+    // Keep warm cork colours and neutral outline pixels intact.
+    if (chroma > 0.02 && texel.b > texel.g && texel.r > texel.g) {
+        float saturation = min(1.0, 1.22 * chroma / value);
+        float highlight = smoothstep(0.64, 0.86, value) * (1.0 - saturation);
+        float green = value * mix(0.84, 1.04, highlight);
+        float minimum = green * (1.0 - saturation);
+        texel.rgb = vec3(minimum, green, mix(minimum, green, 0.34));
+    }
+    gl_FragColor = texel * gl_Color;
+}
+)GLSL";
+    GLuint shader = createShader(0x8B30); // GL_FRAGMENT_SHADER
+    if (!shader)
+        return 0;
+    shaderSource(shader, 1, &source, 0);
+    compileShader(shader);
+    GLint ok = 0;
+    getShader(shader, 0x8B81, &ok); // GL_COMPILE_STATUS
+    GLuint program = ok ? createProgram() : 0;
+    if (program) {
+        attachShader(program, shader);
+        linkProgram(program);
+        getProgram(program, 0x8B82, &ok); // GL_LINK_STATUS
+        if (!ok) {
+            deleteProgram(program);
+            program = 0;
+        }
+    }
+    deleteShader(shader);
+    return program;
+}
+
 // Resolve the authored animation frame, then draw its UVs on the unchanged actor rectangle.
 void drawActor(Actor *a, Rect r, const char *name, float time, float angle = 0, bool flip = false,
                int forcedFrame = -1, float alpha = 1, AnimationEndAction endAction = ANIMATION_LOOP,
@@ -130,6 +198,19 @@ void drawActor(Actor *a, Rect r, const char *name, float time, float angle = 0, 
     glVertex2f(l, t);
     glEnd();
     glPopMatrix();
+}
+
+void drawBeanPotion(Actor *a, Rect r, const char *anim, float time, float angle, float alpha) {
+    static bool initialized;
+    if (!initialized) {
+        beanPotionProgram = createBeanPotionProgram();
+        initialized = true;
+    }
+    if (beanPotionProgram)
+        usePotionProgram(beanPotionProgram);
+    drawActor(a, r, anim, time, angle, false, -1, alpha);
+    if (beanPotionProgram)
+        usePotionProgram(0);
 }
 
 // SecretRevealerController::OnUpdate 0x2f1744 changes LevelLayer alpha,
@@ -280,7 +361,7 @@ void drawEffects(int domain, int layer) {
             p.art, Rect{p.x - p.w * 0.5f, p.y - p.h * 0.5f, p.x + p.w * 0.5f, p.y + p.h * 0.5f},
             anim,
             particleAnimationTime(p.art, anim, age, p.life, p.animationStart, p.animationScale),
-            p.angle, false, -1, alpha);
+            p.angle, p.mirror, -1, alpha);
     }
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
 }
@@ -369,29 +450,123 @@ void drawWizardPart(Entity &e, int part, Level *scene = 0) {
               false, -1, secretLayerAlpha(e.layer, scene));
 }
 
+// Draw one strip of the authored 160 by 16 platform sprite, in its local pixel coordinates.
+void makerPlatformStrip(const Frame &f, float l, float b, float r, float t) {
+    float ux = (f.uv[2] - f.uv[0]) / 160, vy = (f.uv[5] - f.uv[1]) / 16;
+    glTexCoord2f(f.uv[0] + l * ux, f.uv[1] + b * vy);
+    glVertex2f(l, b);
+    glTexCoord2f(f.uv[0] + r * ux, f.uv[1] + b * vy);
+    glVertex2f(r, b);
+    glTexCoord2f(f.uv[0] + r * ux, f.uv[1] + t * vy);
+    glVertex2f(r, t);
+    glTexCoord2f(f.uv[0] + l * ux, f.uv[1] + t * vy);
+    glVertex2f(l, t);
+}
+
+Texture *makerAtlasPage(int group, int page);
+
+void drawMakerPivotPlatform(u64 klass, Rect r, float angle, bool pivot, float alpha) {
+    Actor *art = actor(klass);
+    if (pivot) {
+        drawActor(art, r, "", 0, angle, false, -1, alpha);
+        Texture *atlas = makerAtlasPage(1, 0);
+        if (atlas) {
+            Vec c = center(r);
+            float half = r.t - r.b;
+            glEnable(GL_TEXTURE_2D);
+            glBindTexture(GL_TEXTURE_2D, atlas->gl);
+            glColor4f(1, 1, 1, alpha);
+            glBegin(GL_QUADS);
+            glTexCoord2f(1.0f / 1024, 687.0f / 1024);
+            glVertex2f(c.x - half, c.y - half);
+            glTexCoord2f(33.0f / 1024, 687.0f / 1024);
+            glVertex2f(c.x + half, c.y - half);
+            glTexCoord2f(33.0f / 1024, 655.0f / 1024);
+            glVertex2f(c.x + half, c.y + half);
+            glTexCoord2f(1.0f / 1024, 655.0f / 1024);
+            glVertex2f(c.x - half, c.y + half);
+            glEnd();
+        }
+        return;
+    }
+    const Animation *clip = animation(art, "");
+    if (!clip || !clip->count)
+        return;
+    const Frame &frame = clip->frames[0];
+    if (frame.texture < 0 || frame.texture >= art->textureCount)
+        return;
+    // The open pivot cuts through the board, using the spinner's round hub silhouette.
+    const int halfWidths[] = {0, 5, 6, 7, 7, 8, 8, 8, 8, 8, 8, 7, 7, 6, 5, 0};
+    Vec c = center(r);
+    glPushMatrix();
+    glTranslatef(c.x, c.y, 0);
+    if (angle)
+        glRotatef(angle, 0, 0, 1);
+    glScalef((r.r - r.l) / 160, (r.t - r.b) / 16, 1);
+    glTranslatef(-80, -8, 0);
+    glEnable(GL_TEXTURE_2D);
+    glBindTexture(GL_TEXTURE_2D, art->textures[frame.texture].gl);
+    glColor4f(1, 1, 1, alpha);
+    glBegin(GL_QUADS);
+    makerPlatformStrip(frame, 0, 0, 72, 16);
+    makerPlatformStrip(frame, 88, 0, 160, 16);
+    for (int y = 0; y < 16; y++) {
+        float half = (float)halfWidths[y], b = (float)y;
+        if (half < 8) {
+            makerPlatformStrip(frame, 72, b, 80 - half, b + 1);
+            makerPlatformStrip(frame, 80 + half, b, 88, b + 1);
+        }
+    }
+    glEnd();
+    glPopMatrix();
+}
+
+void drawMakerWizardArtwork(Rect body, bool mirror, float age, const char *head, float headAge,
+                            float alpha, const MakerWizardVisual *visual = 0) {
+    Vec c = center(body);
+    glPushMatrix();
+    glTranslatef(c.x, c.y, 0);
+    glScalef((body.r - body.l) / (mirror ? -128.0f : 128.0f), (body.t - body.b) / 160, 1);
+    WizardArmMotion arm = wizardArmInitial();
+    arm.clock = age;
+    WizardArmMotion backArm = arm, frontArm = arm;
+    if (visual && visual->shotHand) {
+        WizardArmMotion &firing = visual->shotHand == 1 ? backArm : frontArm;
+        firing.recoilAge = age - visual->shotTime;
+        firing.shotDirection = visual->recoilDirection;
+        if (mirror)
+            firing.shotDirection.x = -firing.shotDirection.x;
+    }
+    bool summoning = visual && visual->summonCount;
+    WizardArmPose back = wizardArmPose(v(0, 0), false, summoning && backArm.recoilAge >= .5f ? 2 : 1,
+                                      backArm);
+    WizardArmPose front = wizardArmPose(v(0, 0), true, summoning && frontArm.recoilAge >= .5f ? 2 : 1,
+                                       frontArm);
+    drawActor(actor(761998489631ULL), wizardPartRect(back.sleeve), "", age, 0, false, -1, alpha);
+    drawActor(actor(866681511178ULL), wizardPartRect(back.hand), "", age, 0, false, -1, alpha);
+    drawActor(actor(MAKER_CLASS_MALMAGOZ), Rect{-64, -80, 64, 80}, "idle", age, 0, false, -1, alpha);
+    drawActor(actor(106556998914888ULL), Rect{-53, -38, 43, 90}, head, headAge, 0, false, -1,
+              alpha, *head ? ANIMATION_STOP : ANIMATION_LOOP);
+    drawActor(actor(761998489631ULL), wizardPartRect(front.sleeve), "", age, 0, false, -1, alpha);
+    drawActor(actor(843976466165ULL), wizardPartRect(front.hand), "", age, 0, false, -1, alpha);
+    glPopMatrix();
+}
+
 struct ProjectileDrawOrder {
     int layer, z;
 };
 
 ProjectileDrawOrder projectileDrawOrder(const Bullet &b) {
     Object &source = classes[b.klass];
-    int owner = b.state.active - 1;
+    const Entity *owner = projectileOwner(b);
     bool boss = source.has("FinalBossBulletBehaviour");
-    // Pre-version-nine boss shots lack an owner. Recover their layer without
-    // changing the saved Bullet layout; the exact old firing hand is unknown.
-    if ((owner < 0 || owner >= entityCount) && boss)
-        for (int i = 0; i < entityCount; i++)
-            if (entities[i].kind == BOSS) {
-                owner = i;
-                break;
-            }
-    if (owner >= 0 && owner < entityCount) {
+    if (owner) {
         int offset = -1;
         // EnemyBullet::Shoot 0x1bed38: emitter.z-1. Boss Shoot 0x1e9018:
         // HAND.z+1, with native right/left hand offsets -2/+4.
         if (boss)
             offset = b.state.hp == 1 ? -1 : b.state.hp == 2 ? 5 : 1;
-        return ProjectileDrawOrder{entities[owner].layer, entities[owner].z + offset};
+        return ProjectileDrawOrder{owner->layer, owner->z + offset};
     }
     return ProjectileDrawOrder{playerIndex >= 0 ? entities[playerIndex].layer : 0, source.z};
 }
@@ -402,7 +577,7 @@ void drawProjectile(const Bullet &b) {
     Rect r = shifted(o.rect, b.state.x - c.x, b.state.y - c.y);
     drawActor(actor(o.id), shotDeathRectNative(b, r),
               o.has("FinalBossBulletBehaviour") ? "idle" : o.props.get("default-animation"),
-              projectileAnimationAgeNative(b), b.state.angle, 0, -1,
+              projectileAnimationAgeNative(b), b.state.angle, makerProjectileMirrored(b), -1,
               secretLayerAlpha(projectileDrawOrder(b).layer));
 }
 
@@ -416,6 +591,22 @@ void drawEntity(Entity &e, Level *scene = 0, float cameraX = 0, float cameraY = 
         (e.kind == PLAYER && !scene && deathTimer > 0))
         return;
     float alpha = secretLayerAlpha(e.layer, scene);
+    if (e.kind == MAKER_WIZARD_LAUNCHER)
+        return;
+    if (e.kind == MAKER_WIZARD) {
+        bool death = e.state.active == 4;
+        bool hurt = death || e.state.aux > 0;
+        if (death)
+            alpha *= maxf(0, 1 - e.state.timer / .6f);
+        const MakerWizardVisual &visual = e.makerWizardVisual;
+        const char *expressions[] = {"", "trolling1", "trolling2", "trolling3"};
+        float cueAge = e.state.timer - visual.cueTime;
+        const char *head = hurt ? "hurt" : cueAge < 1 ? expressions[visual.cue] : "";
+        drawMakerWizardArtwork(entityRect(e), e.source->behavior("FinalBossBehaviour")->flag("maker-mirror"),
+                               e.state.timer, head, death ? e.state.timer : hurt ? .65f - e.state.aux : cueAge,
+                               alpha, death ? 0 : &visual);
+        return;
+    }
     Level &map = scene ? *scene : current;
     if (!scene) {
         cameraX = camX;
@@ -484,9 +675,13 @@ void drawEntity(Entity &e, Level *scene = 0, float cameraX = 0, float cameraY = 
         animationTime = helperAnimationAgeNative(e);
         flip = e.state.aux < 0;
     }
-    if (e.kind == PERCH && e.state.active == 2) {
-        anim = "ringing";
-        endAction = ANIMATION_STOP;
+    if (e.kind == PERCH) {
+        const Props *perch = e.source->behavior("HelperBirdPerchBehaviour");
+        flip = perch && perch->flag("maker-mirror");
+        if (e.state.active == 2) {
+            anim = "ringing";
+            endAction = ANIMATION_STOP;
+        }
     }
     if (e.kind == CHECKPOINT && checkpointSaveVisual(e)) {
         anim = "save";
@@ -552,7 +747,14 @@ void drawEntity(Entity &e, Level *scene = 0, float cameraX = 0, float cameraY = 
     }
     if (!scene)
         bulletSourceAnimationPose(e, &anim, &animationTime, &endAction);
-    drawActor(e.art, r, anim, animationTime, e.state.angle, flip, frame, alpha, endAction);
+    if (!scene && makerRun.active && makerPivotPlatform(e.source->klass)) {
+        const Props *p = e.source->behavior(e.source->klass == MAKER_CLASS_SEESAW ?
+                                            "SeesawBehaviour" : "RotatingBehaviour");
+        drawMakerPivotPlatform(e.source->klass, r, e.state.angle, !p || p->flag("maker-show-pivot", true), alpha);
+    } else if (e.kind == POTION && e.source->props.flag("maker-potion-form"))
+        drawBeanPotion(e.art, r, anim, animationTime, e.state.angle, alpha);
+    else
+        drawActor(e.art, r, anim, animationTime, e.state.angle, flip, frame, alpha, endAction);
     if (e.kind == BOSS && !bossBodyOnly) {
         drawWizardPart(e, 2, scene);
         drawWizardPart(e, 3, scene);

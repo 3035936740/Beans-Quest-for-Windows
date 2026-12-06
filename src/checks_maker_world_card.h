@@ -154,8 +154,26 @@ void makerWorldCardChecks() {
         }
         mkFree(gpu);
         check(pixelsMatch, "GPU textures preserve every prepared RGBA pixel, including the edited transparent frame");
+        resizeWindow(1664, 384);
+        float stripCenter = (center(page.nodes[maker].rect).x + center(page.nodes[boss].rect).x) * .5f;
+        page.cameraX = page.targetX = stripCenter - viewW * .5f;
+        render();
+        capture("test-output/maker-chapter-strip.bmp");
         makerCardArtworkExports(page, page.nodes[maker]);
         makerCardArtworkExports(page, page.nodes[first], true);
+
+        makerFocusWorldCard();
+        cancel();
+        tickInterface(levelChangeFadeSeconds);
+        tickInterface(0);
+        bool returnedToTitle = screen == TITLE;
+        confirm();
+        tickInterface(levelChangeFadeSeconds);
+        tickInterface(0);
+        check(returnedToTitle && screen == WORLD && selectedWorld == 7 && page.focus >= 0 &&
+                  page.nodes[page.focus].world == 7 &&
+                  absf(page.cameraX - (center(page.nodes[page.focus].rect).x - viewW * .5f)) < .001f,
+              "Title Start also restores focus and camera position on the unentered Maker card");
     }
 
     WorldSelectPointerNative pointer = {};

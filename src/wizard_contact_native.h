@@ -32,16 +32,21 @@ void wizardPostSolveNative(b2Contact *contact) {
     for (int side = 0; side < 2; side++) {
         int index = (int)fs[side]->GetBody()->GetUserData() - 1,
             other = (int)fs[1 - side]->GetBody()->GetUserData() - 1;
-        if (index < 0 || index >= entityCount || entities[index].kind != BOSS ||
-            other != playerIndex || fs[side]->GetBody() != bodies[index] ||
+        if (index < 0 || index >= entityCount || other != playerIndex ||
+            (entities[index].kind != BOSS && entities[index].kind != MAKER_WIZARD) ||
+            fs[side]->GetBody() != bodies[index] ||
             fs[1 - side]->GetBody() != bodies[playerIndex])
             continue;
         b2WorldManifold m;
         contact->GetWorldManifold(&m);
         Vec normal = {side ? -m.normal.x : m.normal.x, side ? -m.normal.y : m.normal.y};
-        if (normal.y > .1f)
-            setWizardHitClockNative(entities[index], 0);
-        else {
+        Entity &boss = entities[index];
+        if (normal.y > .1f) {
+            if (boss.kind == BOSS)
+                setWizardHitClockNative(boss, 0);
+            else if (boss.state.active == 1)
+                boss.state.active = 2;
+        } else {
             const Props &p = *entities[playerIndex].physics;
             nativeMegaJumpRequest(index, normal, p.num("gravity", -400), p.num("jump-height", 74),
                                   0, 130);

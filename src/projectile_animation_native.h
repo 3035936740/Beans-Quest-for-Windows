@@ -34,9 +34,10 @@ void resetProjectileAnimationsNative() {
         if (const Props *p = entities[owner].source->behavior("BulletSource"))
             appendProjectileAnimationMembersNative(owner, projectileAnimationClassNative(*p),
                                                    (int)p->num("bulletPoolSize", 10));
-        if (const Props *p = entities[owner].source->behavior("FinalBossBehaviour"))
-            appendProjectileAnimationMembersNative(owner, bossProjectileAnimationClassNative(*p),
-                                                   (int)p->num("bullet-pool-size", 10));
+        if (entities[owner].kind == BOSS)
+            if (const Props *p = entities[owner].source->behavior("FinalBossBehaviour"))
+                appendProjectileAnimationMembersNative(owner, bossProjectileAnimationClassNative(*p),
+                                                       (int)p->num("bullet-pool-size", 10));
     }
 }
 
@@ -130,6 +131,8 @@ bool compatibleProjectileAnimationsNative(const ProjectileAnimationStateNative &
     int index = 0;
     for (int owner = 0; owner < entityCount; owner++)
         for (int kind = 0; kind < (includeBoss ? 2 : 1); kind++) {
+            if (kind && entities[owner].kind != BOSS)
+                continue;
             const Props *p =
                 entities[owner].source->behavior(kind ? "FinalBossBehaviour" : "BulletSource");
             if (!p)

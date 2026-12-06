@@ -191,6 +191,7 @@ void beginLevelChange(LevelChangeAction action, u64 target = 0, u64 settingsOrig
     pointerNode = -1;
 }
 int selectedWorld = 1;
+int titleWorldFocus;
 Screen optionReturn = TITLE;
 int resolutionChoice = DEFAULT_WINDOW_RESOLUTION;
 bool windowMode = true;
@@ -647,6 +648,10 @@ bool selectorAwardObject(const Object &object) {
 
 // Switch menu scene and focus together; screen-specific transitions keep their own return destination.
 void navigate(u64 id) {
+    if (screen == WORLD && id == titleAttractTitle) {
+        int focusedWorld = page.focus >= 0 ? page.nodes[page.focus].world : 0;
+        titleWorldFocus = focusedWorld > 0 ? focusedWorld : selectedWorld;
+    }
     levelChangeFade = {};
     worldSelectPointerNative = WorldSelectPointerNative{};
     titleAttractReset();
@@ -674,12 +679,16 @@ void navigate(u64 id) {
     if (eq(name, "Title"))
         screen = TITLE;
     else if (eq(name, "World Select")) {
+        // Resume browsing from the title without changing the campaign's last-world record.
+        int resumeWorld = screen == TITLE ? titleWorldFocus : 0;
+        titleWorldFocus = 0;
         screen = WORLD;
         makerDecorateWorldSelect();
-        int w = (int)levels[stageList[currentStage]].props.num("bean-world", 1);
-        selectedWorld = w;
+        selectedWorld = resumeWorld && (resumeWorld != 7 || worldSelectFirstSlot == 0)
+                            ? resumeWorld
+                            : campaignLastWorld;
         for (int i = 0; i < page.level.objectCount; i++)
-            if (page.nodes[i].world == w) {
+            if (page.nodes[i].world == selectedWorld) {
                 page.focus = i;
                 page.cameraX = page.targetX = center(page.nodes[i].rect).x - viewW * 0.5f;
                 break;
@@ -699,8 +708,9 @@ void navigate(u64 id) {
                     page.focus = i;
                     break;
                 }
-        selectedWorld =
-            (int)levels[stageList[page.nodes[page.focus].stage]].props.num("bean-world", 1);
+        // Native LevelSelectController saves its authored world when the selector opens.
+        selectedWorld = (int)page.level.props.num("world", 1);
+        rememberCampaignWorld(selectedWorld);
     } else if (eq(name, "Options - Desktop"))
         screen = OPTIONS;
     else if (eq(name, "Options - Graphics"))
@@ -1028,6 +1038,15 @@ Rect visualRect(UiScene &scene, UiNode &n) {
     Object &o = *n.object;
     const char *name = o.props.get("name");
     r = selectorWaterSurfaceVisualRect(scene.level, o, r);
+    if (scene.level.id == 18006219643615701355ULL) {
+        // Register the chapter title sprites to their card centers and a shared visible bottom.
+        switch (o.klass) {
+        case 2648011722103052292ULL: r = shifted(r,  3,  5); break; // Grasslands
+        case 4899196007946967ULL:    r = shifted(r,  0,  3); break; // Dusty Desert
+        case 10990406113345927767ULL: r = shifted(r, 2, -5); break; // Crystal Peaks
+        case 7910687170783311935ULL: r = shifted(r, -1, -4); break; // Sky Ruins
+        }
+    }
     if (&scene == &hudScene) {
         Layer &layer = scene.level.layers[o.layer];
         float dx = (layer.size.x - viewW) * 0.5f, dy = (layer.size.y - viewH) * 0.5f;
@@ -1848,6 +1867,8 @@ void activate(UiScene &scene, int index) {
             char p[MAX_PATH];
             savePath(p, "checkpoint.dat");
             eraseCheckpointFilesNative(p);
+            titleWorldFocus = 0;
+            rememberCampaignWorld(1);
             writeProgress();
             navigate(12192614360109026946ULL);
         }

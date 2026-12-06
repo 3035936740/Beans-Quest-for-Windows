@@ -61,6 +61,45 @@ void potionVisualChecks() {
           "Original potion keeps its four-frame7fps liquid animation");
     potionTextureCopyChecks(*potion.art);
     int oldX = viewportX, oldY = viewportY, oldW = viewportW, oldH = viewportH;
+    glViewport(0, 0, 256, 192);
+    glMatrixMode(GL_PROJECTION);
+    glLoadIdentity();
+    glOrtho(0, 256, 0, 192, -1, 1);
+    glMatrixMode(GL_MODELVIEW);
+    glLoadIdentity();
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    glClearColor(1, 0, 1, 1);
+    glReadBuffer(GL_BACK);
+    MakerObject edited = {};
+    edited.klass = MAKER_CLASS_POTION;
+    edited.x = 128;
+    edited.y = 96;
+    edited.w = 32;
+    edited.h = 40;
+    edited.setMask = 1;
+    u8 samples[3][48 * 56 * 4];
+    for (int i = 0; i < 3; i++) {
+        edited.param[0] = i == 1 ? 1.0f : 0.0f;
+        glClear(GL_COLOR_BUFFER_BIT);
+        edDrawObject(edited, 0, 0, 1, -1, false);
+        glReadPixels(104, 68, 48, 56, GL_RGBA, GL_UNSIGNED_BYTE, samples[i]);
+    }
+    int greenPixels = 0;
+    bool unchanged = true;
+    for (int i = 0; i < sizeof(samples[0]); i += 4) {
+        const u8 *original = &samples[0][i], *green = &samples[1][i];
+        bool purple = original[0] > original[1] && original[2] > original[1] &&
+                      (int)maxf(original[0], original[2]) - (int)original[1] > 5 &&
+                      !(original[0] == 255 && original[1] == 0 && original[2] == 255);
+        if (purple && green[1] > green[2] && green[2] > green[0] && green[1] < 165)
+            greenPixels++;
+        if (!purple)
+            unchanged &= memcmp(original, green, 4) == 0;
+        unchanged &= memcmp(original, &samples[2][i], 4) == 0;
+    }
+    check(beanPotionProgram && greenPixels > 300 && unchanged,
+          "Maker Bean potion shader colours the liquid deep emerald while preserving cork, outline, and nearby Emilio draws");
     char rows[12000] = "width,phase,frame,mask_hash,min_x,min_y,max_x,max_y\r\n";
     bool stable = true, animated = true;
     const int widths[] = {256, 320, 384, 400, 512, 640, 800};

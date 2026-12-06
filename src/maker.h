@@ -17,6 +17,11 @@ Vec makerPlayStart;
 int makerCourseCount;
 int makerTestClearJumps; // jumps of the last test clear, -1 while the test has not been cleared
 Texture makerCardSceneTexture, makerCardTitleTexture;
+struct MakerTitleBounds {
+    int left, top, right, bottom;
+    float opticalX;
+};
+MakerTitleBounds makerTitleBounds;
 
 bool makerScreen() {
     return screen == MAKER_EDIT || screen == MAKER_BROWSE;
@@ -64,6 +69,7 @@ void makerStartTest(bool fromCursor) {
     Vec start = {edSnapCoord(wx, 32) + 16, edSnapCoord(wy, 32) + 16};
     makerEd.drag = DRAG_NONE;
     makerEd.picker = makerEd.settings = makerEd.help = makerEd.nameEditing = false;
+    makerEd.paramEditing = false;
     makerStartRun(makerEd.level, makerEd.slot, true, fromCursor, start);
 }
 
@@ -304,7 +310,7 @@ Tile *makerChapterArtwork(UiScene &s, int world) {
 
 // Textures are prepared from the two editable PNGs. Read through the existing native texture loader,
 // then free the temporary CPU copy; these textures live until the game releases its OpenGL context.
-Texture makerLoadChapterTexture(const char *name) {
+Texture makerLoadChapterTexture(const char *name, bool isTitle = false) {
     char path[128];
     wsprintfA(path, "data/Media/Windows/Maker/%s.ptex", name);
     u32 bytes;
@@ -315,6 +321,34 @@ Texture makerLoadChapterTexture(const char *name) {
     Texture result = textureRead(reader);
     if (reader.pos != reader.size)
         fatal("Unsupported Maker chapter artwork.");
+    if (isTitle) {
+        const u8 *pixels = data + 16 + 10 * sizeof(int);
+        MakerTitleBounds bounds = {result.width, result.height, 0, 0, 0};
+        double weight = 0, weightedX = 0;
+        for (int y = 0; y < result.height; y++)
+            for (int x = 0; x < result.width; x++) {
+                int alpha = pixels[(y * result.width + x) * 4 + 3];
+                if (!alpha)
+                    continue;
+                if (x < bounds.left)
+                    bounds.left = x;
+                if (x >= bounds.right)
+                    bounds.right = x + 1;
+                if (y < bounds.top)
+                    bounds.top = y;
+                bounds.bottom = y + 1;
+                weight += alpha;
+                weightedX += (x + .5) * alpha;
+            }
+        if (weight > 0) {
+            float visualCenter = (float)(weightedX / weight);
+            // Pay some attention to filled area without overreacting to an ornate first letter.
+            bounds.opticalX = (bounds.left + bounds.right) * .25f + visualCenter * .5f;
+        } else {
+            bounds = {};
+        }
+        makerTitleBounds = bounds;
+    }
     mkFree(data);
     return result;
 }
@@ -323,7 +357,7 @@ void makerLoadChapterArtwork() {
     if (!makerCardSceneTexture.gl)
         makerCardSceneTexture = makerLoadChapterTexture("scene");
     if (!makerCardTitleTexture.gl)
-        makerCardTitleTexture = makerLoadChapterTexture("title");
+        makerCardTitleTexture = makerLoadChapterTexture("title", true);
 }
 
 // The 832x1024 editing canvas maps to 208x256 scene units, with the original chapter's center kept
@@ -369,9 +403,43 @@ void makerCardGlyph(GlyphFont &font, char ch, float x, float y, float angle, u32
     glPopMatrix();
 }
 
-void makerCardTitle(Vec c) {
+Rect makerTitleRect(Vec c, float maxWidth, float maxHeight) {
     makerLoadChapterArtwork();
-    makerDrawChapterTexture(makerCardTitleTexture, c);
+    const MakerTitleBounds &a = makerTitleBounds;
+    if (a.right <= a.left || a.bottom <= a.top)
+        return {};
+    float left = a.opticalX - a.left, right = a.right - a.opticalX;
+    float scale = minf(maxWidth / (2 * maxf(left, right)), maxHeight / (a.bottom - a.top));
+    float halfHeight = (a.bottom - a.top) * scale * .5f;
+    return Rect{c.x - left * scale, c.y - halfHeight, c.x + right * scale, c.y + halfHeight};
+}
+
+void makerDrawTitle(Rect r) {
+    if (r.r <= r.l || r.t <= r.b)
+        return;
+    const Texture &t = makerCardTitleTexture;
+    const MakerTitleBounds &a = makerTitleBounds;
+    float l = (float)a.left / t.width, right = (float)a.right / t.width;
+    float top = (float)a.top / t.height, bottom = (float)a.bottom / t.height;
+    glEnable(GL_TEXTURE_2D);
+    glBindTexture(GL_TEXTURE_2D, t.gl);
+    glColor4f(1, 1, 1, 1);
+    glBegin(GL_QUADS);
+    glTexCoord2f(l, bottom);
+    glVertex2f(r.l, r.b);
+    glTexCoord2f(right, bottom);
+    glVertex2f(r.r, r.b);
+    glTexCoord2f(right, top);
+    glVertex2f(r.r, r.t);
+    glTexCoord2f(l, top);
+    glVertex2f(r.l, r.t);
+    glEnd();
+}
+
+void makerCardTitle(Vec c) {
+    // Use the same visible bottom as the campaign titles on the chapter strip.
+    Rect title = makerTitleRect(v(c.x, 0), 182, 53);
+    makerDrawTitle(shifted(title, 0, c.y + 77 - title.b));
 }
 
 // Keep the illustration separate from captions so it can also be exported for manual artwork edits.
@@ -384,7 +452,7 @@ void makerDrawChapterIllustration(UiScene &s, UiNode &n, bool title = true) {
         makerCardTitle(c);
 }
 
-// The edited scene and illustrated title share the same canvas, so frame and logo stay aligned.
+// The separately editable title is aligned to the chapter illustration when drawn.
 bool makerDrawWorldNode(UiScene &s, UiNode &n) {
     if (&s != &page || !n.object || n.object->id != MAKER_WORLD_NODE)
         return false;
@@ -476,8 +544,11 @@ bool makerWheel(int delta) {
 }
 
 void makerCaptureLost() {
-    if (screen == MAKER_EDIT)
+    if (screen == MAKER_EDIT && makerEd.drag != DRAG_NONE) {
         makerEd.drag = DRAG_NONE;
+        edStopCamera();
+        edClampCamera();
+    }
 }
 
 void makerTick(float dt) {

@@ -8,7 +8,7 @@ struct EffectParticle {
     const Props *definition;
     Actor *art;
     int domain, layer, z;
-    bool additive, bounded;
+    bool additive, bounded, mirror;
     int emitter;
     float x, y, vx, vy, gx, gy, age, life, delay, w, h, angle, spin, alpha, fadeIn, fadeOut,
         animationStart, animationScale;
@@ -62,7 +62,7 @@ int liveEffects(int domain = 0) {
 }
 
 void newEffectParticle(Object &source, const Props &p, float x, float y, int layer, float scale,
-                       int domain, int instance = 0) {
+                       int domain, int instance = 0, bool mirror = false) {
     int slot = -1;
     for (int i = 0; i < MAX_EFFECT_PARTICLES; i++)
         if (!effectParticles[i].definition) {
@@ -125,6 +125,14 @@ void newEffectParticle(Object &source, const Props &p, float x, float y, int lay
     q.fadeIn = p.num("fadein-end");
     q.fadeOut = p.num("fadeout-start", 1);
     q.animationScale = p.num("animation-scale", 1);
+    q.mirror = mirror;
+    if (mirror) {
+        q.x = emitter.bounds.l + emitter.bounds.r - q.x;
+        q.vx = -q.vx;
+        q.gx = -q.gx;
+        q.angle = -q.angle;
+        q.spin = -q.spin;
+    }
     emittedParticles++;
     q.initialX = q.x;
     q.initialY = q.y;
@@ -134,7 +142,7 @@ void newEffectParticle(Object &source, const Props &p, float x, float y, int lay
 void updateEffectParticleNative(EffectParticle &p, float dt);
 
 void emitEffect(u64 id, float x, float y, int layer, float scale = 1, int domain = 0,
-                int requested = -1, int instance = 0) {
+                int requested = -1, int instance = 0, bool mirror = false) {
     Object *source = effectClass(id);
     if (!source || source->base != 5)
         return;
@@ -162,7 +170,7 @@ void emitEffect(u64 id, float x, float y, int layer, float scale = 1, int domain
             total += maxf(0, p.num("spawn-priority", 1));
             int n = (int)p.num("explosion-min-spawn");
             for (int j = 0; j < n && used < count; j++, used++)
-                newEffectParticle(*source, p, x, y, layer, scale, domain, instance);
+                newEffectParticle(*source, p, x, y, layer, scale, domain, instance, mirror);
         }
     while (used < count && total > 0) {
         float choice = nativeParticleRange(burstRandomForNative(domain).engine, 0, total);
@@ -171,7 +179,7 @@ void emitEffect(u64 id, float x, float y, int layer, float scale = 1, int domain
                 const Props &p = source->behaviors[i].props;
                 choice -= maxf(0, p.num("spawn-priority", 1));
                 if (choice <= 0) {
-                    newEffectParticle(*source, p, x, y, layer, scale, domain, instance);
+                    newEffectParticle(*source, p, x, y, layer, scale, domain, instance, mirror);
                     break;
                 }
             }
@@ -182,6 +190,39 @@ void emitEffect(u64 id, float x, float y, int layer, float scale = 1, int domain
         if (q.definition && q.domain == domain && q.art && q.art->id == id && q.emitter == emitter)
             updateEffectParticleNative(q, 0);
     }
+}
+
+// Maker can place many copies of the same effect source. Keep separate live emitter bounds
+// and recycle finished slots of each effect class so course size does not fill the burst tables.
+void emitMakerWizardEffect(u64 id, Vec point, int layer, int requested, int entity, bool mirror) {
+    constexpr int maxInstancesPerEffect = 8;
+    constexpr int makerEmitterLimit = 48;
+    BurstEmittersNative &scene = burstEmittersNative[0];
+    const int instance = -entity - 1;
+    int instances = 0;
+    u64 occupied = 0;
+    for (const EffectParticle &particle : effectParticles)
+        if (particle.definition && particle.domain == 0)
+            occupied |= 1ULL << particle.emitter;
+
+    int reusable = -1, owned = -1;
+    for (int i = 0; i < scene.count; i++) {
+        const BurstEmitterNative &emitter = scene.emitters[i];
+        if (emitter.klass != id || emitter.instance >= 0)
+            continue;
+        instances++;
+        if (emitter.instance == instance)
+            owned = i;
+        else if (!(occupied & (1ULL << i)))
+            reusable = i;
+    }
+    if (owned < 0) {
+        if (reusable >= 0)
+            scene.emitters[reusable].instance = instance;
+        else if (instances >= maxInstancesPerEffect || scene.count >= makerEmitterLimit)
+            return;
+    }
+    emitEffect(id, point.x, point.y, layer, 1, 0, requested, instance, mirror);
 }
 
 void updateEffectParticleNative(EffectParticle &p, float dt) {

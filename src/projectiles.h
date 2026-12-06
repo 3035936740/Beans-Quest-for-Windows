@@ -15,6 +15,34 @@ struct ShotContacts {
 
 ShotContacts shotContacts[MAX_PROJECTILES];
 
+class MakerProjectileContactFilter : public b2ContactFilter {
+    bool touchesEmilio(b2Fixture *shot, b2Fixture *player) {
+        const int slot = (int)shot->GetBody()->GetUserData() - 1 - MAX_ENTITIES;
+        if (slot < 0 || slot >= MAX_PROJECTILES || shotBodies[slot] != shot->GetBody() ||
+            bullets[slot].life <= 0 || player->IsSensor())
+            return false;
+        if (classes[bullets[slot].klass].id != MAKER_CLASS_MALMAGOZ_BULLET)
+            return false;
+        const b2Filter a = shot->GetFilterData(), b = player->GetFilterData();
+        // Emilio uses the loose-body category. Test this specific pair as a player contact.
+        return (a.groupIndex == 0 || a.groupIndex != b.groupIndex) && (a.maskBits & 2) &&
+               (b.maskBits & a.categoryBits);
+    }
+
+  public:
+    bool ShouldCollide(b2Fixture *a, b2Fixture *b) override {
+        if (b2ContactFilter::ShouldCollide(a, b))
+            return true;
+        if (!playerWalkMode || playerIndex < 0)
+            return false;
+        b2Body *player = bodies[playerIndex];
+        return (a->GetBody() == player && touchesEmilio(b, a)) ||
+               (b->GetBody() == player && touchesEmilio(a, b));
+    }
+};
+
+MakerProjectileContactFilter *makerProjectileContactFilter;
+
 // FinalBossBullet::PostPhysicsStep0x1e8c14 waits for Killable::IsDead,
 // not IsDeadOrDying. A stomp therefore retains its occupied pool slot until
 // the shared Killable squash completes. Bullet.aux is otherwise unused;
@@ -25,6 +53,54 @@ bool shotFlyingNative(const Bullet &b) {
 
 bool shotDeathVisibleNative(const Bullet &b) {
     return b.life > 0 && b.state.gone == 2 && classes[b.klass].has("KillableEnemyBehaviour");
+}
+
+const Entity *projectileOwner(const Bullet &b) {
+    int index = b.state.active - 1;
+    if (index >= 0 && index < entityCount)
+        return entities + index;
+    // Boss shots in older checkpoints do not store their owner.
+    if (classes[b.klass].has("FinalBossBulletBehaviour"))
+        for (int i = 0; i < entityCount; i++)
+            if (entities[i].kind == BOSS)
+                return entities + i;
+    return 0;
+}
+
+bool makerProjectileMirrored(const Bullet &b) {
+    const Entity *owner = projectileOwner(b);
+    if (!owner)
+        return false;
+    const Props *p = owner->kind == MAKER_WIZARD ? owner->source->behavior("FinalBossBehaviour")
+                     : owner->kind == MAKER_WIZARD_LAUNCHER
+                         ? owner->source->behavior("FinalBossBulletBehaviour")
+                         : 0;
+    return p && p->flag("maker-mirror");
+}
+
+void emitWizardDismissalPuff(const Props &p, Vec point, int layer, int slot, bool mirror) {
+    // Unbounded puffs keep their emission positions while sharing small particle pools.
+    emitMakerWizardEffect(idnum(p.get("spawn-effect")), point, layer, -1, slot % 8, mirror);
+}
+
+void dismissWizardProjectile(int slot) {
+    Bullet &b = bullets[slot];
+    if (shotFlyingNative(b) || shotDeathVisibleNative(b)) {
+        const Entity *owner = projectileOwner(b);
+        const Props *boss = owner ? owner->source->behavior("FinalBossBehaviour") : 0;
+        if (!boss) {
+            const Object *wizard = classById(MAKER_CLASS_MALMAGOZ);
+            boss = wizard ? wizard->behavior("FinalBossBehaviour") : 0;
+        }
+        if (boss) {
+            int layer = owner ? owner->layer : playerIndex >= 0 ? entities[playerIndex].layer : 0;
+            emitWizardDismissalPuff(*boss, v(b.state.x, b.state.y), layer, slot,
+                                    makerProjectileMirrored(b));
+        }
+    }
+    b.life = 0;
+    if (shotBodies[slot])
+        shotBodies[slot]->SetActive(false);
 }
 
 float shotDeathDurationNative(const Bullet &b) {
@@ -316,12 +392,23 @@ void projectilePostStep() {
                 if (shotContacts[i].hit)
                     destroyShot(i);
             }
-            if (source.has("FinalBossBulletBehaviour") && b.state.timer > 0 &&
-                !overlaps(shifted(source.rect, b.state.x, b.state.y),
-                          Rect{camX, camY, camX + viewW, camY + viewH})) {
-                b.life = 0;
-                if (shotBodies[i])
-                    shotBodies[i]->SetActive(false);
+            if (b.life > 0 && source.has("FinalBossBulletBehaviour") && b.state.timer > 0) {
+                Rect bounds = {camX, camY, camX + viewW, camY + viewH};
+                float lifetime = 0;
+                const Entity *owner = projectileOwner(b);
+                if (owner && (owner->kind == MAKER_WIZARD || owner->kind == MAKER_WIZARD_LAUNCHER)) {
+                    bounds = Rect{0, 0, current.size.x, current.size.y};
+                    if (owner->kind == MAKER_WIZARD_LAUNCHER) {
+                        const Props &p = *owner->source->behavior("FinalBossBulletBehaviour");
+                        lifetime = p.num("maker-travel", 960) / maxf(1, p.num("speed", 180));
+                    } else
+                        lifetime = 8;
+                }
+                const Vec c = center(source.rect);
+                const Rect sprite = shifted(source.rect, b.state.x - c.x, b.state.y - c.y);
+                if (!overlaps(sprite, bounds) ||
+                    (lifetime > 0 && shotFlyingNative(b) && b.state.timer >= lifetime))
+                    dismissWizardProjectile(i);
             }
             const Props *behaviour = source.behavior("EnemyBulletBehaviour");
             if (behaviour && behaviour->flag("will-rotate"))

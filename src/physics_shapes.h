@@ -167,7 +167,8 @@ b2Body *createPhysicsEntity(b2World &world, Entity &e, int i, b2RevoluteJoint **
     if (e.kind == SECRET)
         return createNativeSecretBody(world, e, i);
     bool physical = e.kind == SPIKE || e.kind == PLAYER || e.kind == ENEMY || solid(e) ||
-                    e.kind == ALTERNATOR || e.kind == BOSS || e.kind == HELPER || e.kind == PERCH ||
+                    e.kind == ALTERNATOR || e.kind == BOSS || e.kind == MAKER_WIZARD ||
+                    e.kind == HELPER || e.kind == PERCH ||
                     e.kind == WATER || e.kind == BOUNCER || e.kind == SWITCH || e.kind == COIN ||
                     e.kind == SALAMANDER || e.kind == CHECKPOINT || e.kind == POTION;
     if (!physical)
@@ -192,7 +193,7 @@ b2Body *createPhysicsEntity(b2World &world, Entity &e, int i, b2RevoluteJoint **
     bd.fixedRotation = e.kind == PLAYER || !e.physics || e.physics->flag("fixed-rotation", false);
     bd.gravityScale = 0;
     bool moving = e.move || e.orbit || e.motion || e.crumble ||
-                  e.source->has("DiagonalBehaviour") || e.kind == BOSS;
+                  e.source->has("DiagonalBehaviour") || e.kind == BOSS || e.kind == MAKER_WIZARD;
     bool dynamic =
         e.kind == PLAYER || (!moving && e.dynamic) ||
         (e.kind == ENEMY && !moving && (e.walk || e.source->has("EnemyJumperBehaviour"))) ||
@@ -387,7 +388,7 @@ b2Body *createPhysicsEntity(b2World &world, Entity &e, int i, b2RevoluteJoint **
     }
     body->SetActive(!e.state.gone && !(e.crumble && e.state.active == 2) &&
                     (!e.source->has("ProximityActivateBehaviour") || e.state.active) &&
-                    (e.kind != BOSS || e.state.active <= 3) &&
+                    ((e.kind != BOSS && e.kind != MAKER_WIZARD) || e.state.active <= 3) &&
                     (e.kind != ALTERNATOR || activeBlock(e)));
     if (oscillatorProxy && *oscillatorProxy)
         (*oscillatorProxy)->SetActive(body->IsActive());

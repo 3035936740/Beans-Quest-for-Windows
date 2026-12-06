@@ -979,12 +979,25 @@ extern "C" void WINAPI start() {
             shutdownAudio();
             ExitProcess(failures ? 1 : 0);
         }
+        if (contains(commandLine, "--self-test-maker-wizard")) {
+            initInterface();
+            makerWizardChecks();
+            makerWizardSummonCleanupChecks();
+            makerSecretAreaChecks();
+            makerEditingInteractionChecks();
+            makerPivotChecks();
+            makerPropertyAndTrackChecks();
+            atomicWrite("test-output/maker-wizard-results.txt", testLog, lstrlenA(testLog));
+            shutdownAudio();
+            ExitProcess(failures ? 1 : 0);
+        }
         if (contains(commandLine, "--self-test-maker-layout")) {
             initInterface();
             makerLayoutPreviews();
             makerChapterPressChecks();
             makerHeldButtonChecks();
             makerEraseRectangleChecks();
+            makerThemePickerKeyboardChecks();
             atomicWrite("test-output/maker-layout-results.txt", testLog, lstrlenA(testLog));
             shutdownAudio();
             ExitProcess(failures ? 1 : 0);

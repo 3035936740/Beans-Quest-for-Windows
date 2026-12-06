@@ -297,42 +297,7 @@ void wizardMaterializeSummons(Entity &boss) {
             continue;
         float x, y;
         wizardSummonPoint(boss, i, &x, &y);
-        e.state = initialState[i];
-        e.state.gone = 0;
-        e.state.active = 1;
-        e.state.x = e.originX = x;
-        e.state.y = e.originY = y;
-        e.state.timer = 0;
-        e.state.vx = e.state.vy = 0;
-        resetNativeMotion(i);
-        // Enemy::Spawn 0x1d3ef8 moves the orbit centre up by the radius;
-        // Orbit::Reset0x284e7c applies the boss-specific270degree phase,
-        // so the bottom of that circle coincides with the smoke/spawn point.
-        if (e.orbit) {
-            e.originY = y + e.radius;
-            positionNativeOrbit(e);
-        }
-        // Spawn0x1d3f8c calls Killable::Respawn, which zeros body velocity
-        // at0x239f24..30. Walk has no later reset override: its first solved
-        // supporting contact must enable walking before horizontal movement.
-        if (e.walk)
-            resetWalkNative(e);
-        // Enemy::Spawn0x1d3f50 calls Actor::SetPositionAndRotation. The
-        // BasePhysics notification0x11f45c immediately SetTransforms even an
-        // inactive pooled body; activation must never sweep from its old arena.
-        if (bodies[i]) {
-            bodies[i]->SetTransform(b2Vec2(e.state.x * metres, e.state.y * metres),
-                                    nativePhysicsAngle(e));
-            bodies[i]->SetLinearVelocity(b2Vec2(e.state.vx * metres, e.state.vy * metres));
-            bodies[i]->SetAngularVelocity(0);
-            bodies[i]->SetAwake(true);
-        }
-        if (oscillatorProxies[i]) {
-            oscillatorProxies[i]->SetTransform(bodies[i]->GetPosition(), bodies[i]->GetAngle());
-            oscillatorProxies[i]->SetLinearVelocity(bodies[i]->GetLinearVelocity());
-            oscillatorProxies[i]->SetAngularVelocity(0);
-            oscillatorProxies[i]->SetAwake(true);
-        }
+        placeWizardSummon(i, v(x, y));
         emitEffect(idnum(p.get("spawn-effect")), x, y, e.layer);
     }
     w.pendingCount = 0;
@@ -404,8 +369,8 @@ void wizardNativeAliveStep(Entity &boss, float dt) {
     // 0x1daa50..0x1dae74: only the obstacle pool has a 2.5-second timeout.
     // Ordinary summoned enemies remain until killed or explicitly despawned.
     for (int i = 0; i < entityCount; i++)
-        if (entities[i].bossSpawn == 9 && !entities[i].state.gone &&
-            entities[i].state.timer > 2.5f) {
+        if (entities[i].bossSpawn == WIZARD_SUMMON_SPIKES && !entities[i].state.gone &&
+            entities[i].state.timer > WIZARD_SUMMON_SPIKE_LIFE) {
             Entity &e = entities[i];
             e.state.gone = 1;
             emitEffect(idnum(boss.source->behavior("FinalBossBehaviour")->get("spawn-effect")),

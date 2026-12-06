@@ -9,11 +9,13 @@ An unofficial C++ reconstruction of Bean's Quest for Windows, intended for learn
 - Fixed an invisible wall in the chapter 5 menu preview and visible seams where its background tiles meet.
 - Fixed a bug where Fish could push other enemies into walls. When the collision check detects an enemy being crushed against a wall, the enemy is defeated.
 - Fixed an original game bug in stage 2-9 where the jumping frog's idle animation failed to play after it fell into water.
+- Fixed an original visual issue in stage 6-1. When Malmagoz takes damage or is defeated, his active projectiles disappear in a puff of white smoke. The same effect applies in Maker courses.
 - The intro plays automatically after 30 seconds of inactivity on the title screen.
 - Clearing a stage within its Gold Shoe jump limit displays the Gold Shoe result screen.
 - Keyboard bindings can be customized.
 - Drag the window edges to resize it. The game view and HUD adapt to the new window size, and level backgrounds extend to fill the visible area, including in widescreen layouts.
 - Press `Alt + Enter` to switch between fullscreen and windowed mode. The game remembers your last window mode.
+- **New in the Windows port.** If you return to the title screen while a chapter card is focused, reopening World Select immediately centers that card, even if you never entered the chapter. The game remembers this focus for the current session.
 - Create and playtest custom levels in **Maker** mode.
 - Type `SKELETONKEY` on the title screen to unlock all stages and **Maker**.
 - Movement feel, collision behavior, and physics aim to match the original game as closely as possible.

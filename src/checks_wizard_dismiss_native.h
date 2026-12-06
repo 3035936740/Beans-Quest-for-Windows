@@ -12,6 +12,15 @@ int wizardDismissSmokeCountNative(u64 effect) {
     return count;
 }
 
+bool wizardDismissSmokeAt(u64 effect, Vec point, int layer, bool mirror) {
+    const float x = nativeParticleRoundedPosition(point.x), y = nativeParticleRoundedPosition(point.y);
+    for (const EffectParticle &p : effectParticles)
+        if (p.definition && p.domain == 0 && p.art && p.art->id == effect && p.layer == layer &&
+            p.mirror == mirror && absf(p.initialX - x) < .05f && absf(p.initialY - y) < .05f)
+            return true;
+    return false;
+}
+
 int wizardDismissPrepareNative(int area, int category, int *selected) {
     int unused[3], boss = batSmokePrepareNative(area, unused), count = 0;
     if (boss < 0)
@@ -160,6 +169,43 @@ void wizardDismissNativeChecks() {
     check(
         realContact && wizardDismissSmokeCountNative(effect) == 0,
         "Dismissal smoke expires through the authored particle lifetime without leaving a persistent summon or white sprite");
+
+    bool shotSmoke = true;
+    const int shotSmokeAreas[] = {0, 4};
+    for (int area : shotSmokeAreas) {
+        boss = wizardDismissPrepareNative(area, 1, selected);
+        if (boss < 0) {
+            shotSmoke = false;
+            continue;
+        }
+        Entity &shooter = entities[boss];
+        const Vec point = v(shooter.state.x - 72, shooter.state.y + 24);
+        if (!launchMakerWizardBullet(shooter, point, v(-1, 0), 180, 8)) {
+            shotSmoke = false;
+            continue;
+        }
+        ensureShotBodyClass(0);
+        wizardHurt(shooter);
+        shotSmoke &= wizardDismissSmokeAt(effect, point, shooter.layer, false) &&
+                     !shotFlyingNative(bullets[0]) && !shotBodies[0]->IsActive();
+    }
+    check(shotSmoke, "In 6-1, both a damaging stomp and the final stomp turn live boss shots into smoke");
+
+    boss = wizardDismissPrepareNative(0, 1, selected);
+    bool edgePuff = false;
+    if (boss >= 0) {
+        Entity &shooter = entities[boss];
+        const Rect art = classById(MAKER_CLASS_MALMAGOZ_BULLET)->rect;
+        const Vec edge = v(camX + viewW + (art.r - art.l) * .5f + 1, camY + viewH * .5f);
+        if (launchMakerWizardBullet(shooter, edge, v(1, 0), 180, 8)) {
+            ensureShotBodyClass(0);
+            bullets[0].state.timer = 1;
+            projectilePostStep();
+            edgePuff = !shotFlyingNative(bullets[0]) && !shotBodies[0]->IsActive() &&
+                       wizardDismissSmokeAt(effect, edge, shooter.layer, false);
+        }
+    }
+    check(edgePuff, "A 6-1 shot that crosses the camera edge leaves white smoke at its last position");
     atomicWrite("test-output/wizard-dismiss-results.txt", testLog, lstrlenA(testLog));
     lstrcpyA(saveRoot, oldRoot);
     startStage(0);

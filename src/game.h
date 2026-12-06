@@ -36,7 +36,9 @@ enum Kind {
     POTION,
     SECRET,
     HELPER,
-    PERCH
+    PERCH,
+    MAKER_WIZARD,
+    MAKER_WIZARD_LAUNCHER
 };
 
 enum { MAX_ENTITIES = 2048, MAX_PROJECTILES = 128 };
@@ -61,6 +63,12 @@ struct WalkSavedNative {
     int reverseEdge, right, canWalk;
 };
 
+struct MakerWizardVisual {
+    Vec recoilDirection, summonPoints[WIZARD_SUMMON_GROUP_SIZE];
+    float shotTime, cueTime;
+    int shotHand, cue, summonCount, summonMembers[WIZARD_SUMMON_GROUP_SIZE];
+};
+
 struct Entity {
     Object *source;
     Kind kind;
@@ -72,12 +80,13 @@ struct Entity {
     float originX, originY, speed, moveX, moveY, lo, hi, radius, period, phase, jumpPower,
         turnCooldown, lastLaunchSpeed;
     int mask, alternation, dynamic, walk, reverseEdge, orbit, rotate, breakable, crumble, touch,
-        deadly, spiky, parent, motion, circle, bossSpawn;
+        deadly, spiky, parent, motion, circle, bossSpawn, makerSummonGroup;
     State state;
     JumperAnimationNative jumperAnimation;
     FishAnimationNative fishAnimation;
     HelperAnimationNative helperAnimation;
     int walkRight, walkCanWalk;
+    MakerWizardVisual makerWizardVisual;
 };
 
 #include "coin_animation_native.h"
@@ -298,6 +307,7 @@ struct Progress {
 };
 
 Progress progress;
+int campaignLastWorld = 1;
 // Tom OnActivate caches min(personal record, authored par); LoadState only restores current jumps.
 int stageJumpTarget;
 
@@ -795,6 +805,18 @@ void savePath(char *p, const char *file) {
     lstrcpyA(p, saveRoot);
     lstrcatA(p, "/");
     lstrcatA(p, file);
+}
+
+void rememberCampaignWorld(int world) {
+    if (world < 1 || world > 6)
+        return;
+    campaignLastWorld = world;
+    if (!debugMode) {
+        char path[MAX_PATH];
+        savePath(path, "last-world.dat");
+        if (!atomicWrite(path, &campaignLastWorld, sizeof(campaignLastWorld)))
+            saveFailed = true;
+    }
 }
 
 void tell(const char *text) {
@@ -1295,6 +1317,12 @@ void readProgress() {
     }
     progress.unlocked = (int)clamp((float)progress.unlocked, 0, (float)stageCount - 1);
     currentStage = (int)clamp((float)progress.lastStage, 0, (float)stageCount - 1);
+    // Older Windows saves only recorded the last played stage.
+    campaignLastWorld = (int)levels[stageList[currentStage]].props.num("bean-world", 1);
+    savePath(p, "last-world.dat");
+    int savedWorld = 0;
+    if (exactRead(p, &savedWorld, sizeof(savedWorld)) && savedWorld >= 1 && savedWorld <= 6)
+        campaignLastWorld = savedWorld;
     musicEnabled = progress.music != 0;
     soundEnabled = progress.sound != 0;
     savePath(p, "checkpoint.dat");
@@ -1552,6 +1580,10 @@ Kind kindOf(Object &o) {
         return WATER;
     if (o.has("PinballBouncerBehaviour"))
         return BOUNCER;
+    if (o.props.flag("maker-wizard"))
+        return MAKER_WIZARD;
+    if (o.props.flag("maker-wizard-launcher"))
+        return MAKER_WIZARD_LAUNCHER;
     if (o.has("FinalBossBehaviour"))
         return BOSS;
     if (o.has("BulletSource"))
@@ -1764,6 +1796,16 @@ void initializeEntity(Entity &e, Object &o, Rect r) {
         e.state.hp = 5;
         e.state.active = 0;
     }
+    if (e.kind == MAKER_WIZARD) {
+        const Props &boss = *o.behavior("FinalBossBehaviour");
+        e.state.hp = (int)clamp(boss.num("maker-hits", 1), 1, 12);
+        e.hit.t = maxf(e.hit.t, 65);
+        if (boss.flag("maker-mirror")) {
+            float left = e.hit.l;
+            e.hit.l = -e.hit.r;
+            e.hit.r = -left;
+        }
+    }
     // The native proximity controller pauses any parent actor, including
     // moving blocks; limiting it to enemy kinds let rails move prematurely.
     // ProximityActivate::OnActivate 0x2dc4f8 initializes its sticky flag
@@ -1821,6 +1863,45 @@ void attachObject(int parent, u64 classId, float distance, int motion, float per
         e.dynamic = 0;
     }
     e.state.active = 1;
+}
+
+u64 wizardSummonClass(const Props &boss, int group) {
+    const char *const keys[] = {"bat-class", "beetle-class", "bird-class", "fish-class",
+                                "green-jumper-class", "jumper-class", "spider-class",
+                                "turtle-class", "spike-block-class"};
+    return idnum(boss.get(keys[group - 1]));
+}
+
+int makerWizardSummonGroup(const Props &boss) {
+    return (int)clamp(boss.num("maker-summon-group"), WIZARD_SUMMON_RANDOM, WIZARD_SUMMON_SPIKES);
+}
+
+void attachWizardSummons(int parent, const Props &boss, bool maker) {
+    const int fixed = maker ? makerWizardSummonGroup(boss) : WIZARD_SUMMON_RANDOM;
+    const int first = fixed ? fixed : WIZARD_SUMMON_BATS;
+    const int last = fixed ? fixed : WIZARD_SUMMON_SPIKES;
+    const bool mirror = maker && boss.flag("maker-mirror");
+    for (int group = first; group <= last; group++)
+        for (int member = 0; member < WIZARD_SUMMON_GROUP_SIZE; member++) {
+            int index = entityCount;
+            attachObject(parent, wizardSummonClass(boss, group), 0, 0, 1, 0, 0);
+            if (entityCount == index)
+                continue;
+            Entity &spawn = entities[index];
+            spawn.state.gone = 1;
+            if (maker)
+                spawn.makerSummonGroup = group;
+            else
+                spawn.bossSpawn = group;
+            if (mirror)
+                spawn.moveX = -spawn.moveX;
+            if (spawn.orbit) {
+                // Boss OnActivate0x1e22d8..0x1e2304 overrides the bat orbit.
+                spawn.radius = 40;
+                spawn.period = mirror ? -4 : 4;
+                spawn.phase = 270 * 0.01745329238474369f;
+            }
+        }
 }
 
 // WreckingBall::UpdatePositions0x33f40c uses pi*time/Period: Period is
@@ -1895,29 +1976,10 @@ void buildEntities() {
             attachObject(i, idnum(b->get("class")), b->num("radius", 40), 2, b->num("period", 2), 0,
                          b->num("start-angle") * 0.017453293f);
         }
-        if (o.has("FinalBossBehaviour")) {
-            const Props &bp = *o.behavior("FinalBossBehaviour");
-            const char *types[] = {"bat-class",    "beetle-class",       "bird-class",
-                                   "fish-class",   "green-jumper-class", "jumper-class",
-                                   "spider-class", "turtle-class",       "spike-block-class"};
-            for (int t = 0; t < 9; t++)
-                for (int n = 0; n < 3; n++) {
-                    int before = entityCount;
-                    attachObject(i, idnum(bp.get(types[t])), 0, 0, 1, 0, 0);
-                    if (entityCount > before) {
-                        Entity &spawn = entities[entityCount - 1];
-                        spawn.bossSpawn = t + 1;
-                        spawn.state.gone = 1;
-                        // Boss OnActivate0x1e22d8..0x1e2304 overrides the ordinary
-                        // bat orbit with radius40,period4,start-angle270 degrees.
-                        if (spawn.orbit) {
-                            spawn.radius = 40;
-                            spawn.period = 4;
-                            spawn.phase = 270 * 0.01745329238474369f;
-                        }
-                    }
-                }
-        }
+        const Props *boss = o.behavior("FinalBossBehaviour");
+        bool maker = entities[i].kind == MAKER_WIZARD;
+        if (boss && (!maker || boss->flag("maker-summon", true)))
+            attachWizardSummons(i, *boss, maker);
     }
     // Append formerly omitted hidden physical actors after the old ordering,
     // including attachments. Existing checkpoint entity indices stay stable.
@@ -2287,6 +2349,7 @@ void restoreCheckpoint() {
         bool legacyHelper = i >= checkpoint.count ||
                             (checkpoint.version < 6 && (e.kind == HELPER || e.kind == PERCH));
         e.state = legacyHelper ? initialState[i] : checkpoint.state[i];
+        e.makerWizardVisual = {};
         if ((e.kind == SWITCH || e.breakable) && decodeMechanismEventAuxNative(e.state.aux) > 0)
             e.state.aux = 0;
         migrateCoinAnimationNative(e, initialState[i]);
@@ -2523,6 +2586,7 @@ void restartStage() {
     for (int i = 0; i < entityCount; i++) {
         Entity &e = entities[i];
         e.state = initialState[i];
+        e.makerWizardVisual = {};
         resetWalkNative(e);
         e.jumperAnimation = JumperAnimationNative{};
         e.fishAnimation = FishAnimationNative{};
@@ -2623,6 +2687,10 @@ void finish() {
         progress.axolotls[currentStage] |= salamander;
         progress.unlocked = (int)maxf((float)progress.unlocked,
                                       minf((float)currentStage + 1, (float)stageCount - 1));
+        // Native completion records the next campaign stage's world when unlocking it.
+        int nextStage = stageById(idnum(current.props.get("next-level")));
+        if (nextStage >= 0)
+            rememberCampaignWorld((int)levels[stageList[nextStage]].props.num("bean-world", 1));
         writeProgress();
     }
     stopMusic();

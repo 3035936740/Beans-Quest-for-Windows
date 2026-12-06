@@ -60,7 +60,7 @@ void makerLayoutPreviews() {
     memset(&makerBrowser, 0, sizeof(makerBrowser));
     makerBrowser.confirm = -1;
     makerBrowser.mouseX = makerBrowser.mouseY = -100;
-    makerBrowser.themePicker = true;
+    brOpenThemePicker();
     nativeViewportProjection();
     glClear(GL_COLOR_BUFFER_BIT);
     brRender();
@@ -99,6 +99,58 @@ void makerLayoutPreviews() {
     glGetIntegerv(GL_STENCIL_BITS, &stencil);
     check(stencil >= 8, "Course photo masking has an eight-bit stencil for the score box's actual black silhouette");
     check(glGetError() == GL_NO_ERROR, "Editor layouts, code-recoloured theme buttons and front-layer award render without GL errors");
+}
+
+void makerThemePickerKeyboardChecks() {
+    makerOpenBrowser();
+    int slot = brNextEmpty(0);
+    check(slot >= 0, "Theme picker test has an empty isolated course slot");
+    if (slot < 0)
+        return;
+
+    brSelect(slot);
+    keyPressed('N');
+    keyPressed(VK_UP);
+    bool atFirst = makerBrowser.themePicker && makerBrowser.themeFocus == 1;
+    keyPressed(VK_DOWN);
+    makerKeyRepeat(VK_DOWN);
+    bool repeats = makerBrowser.themeFocus == 3;
+    makerKeyRepeat(VK_DOWN);
+    makerKeyRepeat(VK_DOWN);
+    makerKeyRepeat(VK_DOWN);
+    check(atFirst && repeats && makerBrowser.themeFocus == 5 && makerBrowser.selected == slot,
+          "Arrow keys and repeats move through the five themes without changing the course slot");
+
+    nativeViewportProjection();
+    brRender();
+    Vec lastTheme = {};
+    for (int i = 0; i < makerBrowser.buttons.count; i++) {
+        const MakerButton &button = makerBrowser.buttons.items[i];
+        if (button.id == BCMD_THEME && button.arg == 5)
+            lastTheme = center(button.r);
+    }
+    makerPointerMove(lastTheme.x, lastTheme.y);
+    keyPressed(VK_UP);
+    makerPointerMove(lastTheme.x, lastTheme.y);
+    brRender();
+    check(lastTheme.x > 0 && makerBrowser.themeFocus == 4,
+          "A stationary mouse pointer does not steal the theme focus from the keyboard");
+    SwapBuffers(gameDC);
+    capture("test-output/maker-theme-keyboard.bmp");
+
+    keyPressed(VK_ESCAPE);
+    MakerHeader header = {};
+    check(screen == MAKER_BROWSE && !makerBrowser.themePicker && makerBrowser.selected == slot &&
+              !makerLoadHeader(slot, header),
+          "Escape closes theme selection without creating a course");
+    keyPressed(VK_RETURN);
+    bool restarted = makerBrowser.themePicker && makerBrowser.themeFocus == 1;
+    keyPressed(VK_DOWN);
+    keyPressed(VK_RETURN);
+    check(restarted && screen == MAKER_EDIT && !makerBrowser.themePicker && makerEd.slot == slot &&
+              makerLoadHeader(slot, header) && header.theme == 2,
+          "Enter opens the theme picker on an empty slot and confirms the focused theme");
+    makerDeleteSlot(slot);
 }
 
 void makerHeldButtonChecks() {

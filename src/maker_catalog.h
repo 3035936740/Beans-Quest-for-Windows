@@ -757,7 +757,10 @@ const MakerParamDef makerOscillatorParams[] = {
     {"Stomp bounce", PARAM_NUMBER, WRITE_SET, 0, "KillableEnemyBehaviour", "jump-boost", 0, 0, 96,
      2, 0, 0, "px"},
     {"Hurts enemies", PARAM_TOGGLE, WRITE_SET, 0, "DeadlyBehaviour", "kill-enemies", 0, 0, 1, 1, 0,
-     "No|Yes", 0}};
+     "No|Yes", 0},
+    {"Show track", PARAM_TOGGLE, WRITE_SET, 0, "OscillatingBehaviour", "maker-show-track", 0,
+     0, 1, 1, 1, "No|Yes"},
+};
 
 const MakerParamDef makerOrbitParams[] = {
     {"Radius", PARAM_NUMBER, WRITE_SET, 0, "OrbitBehaviour", "radius", 0, 16, 240, 4, 40, 0, "px"},
@@ -825,13 +828,17 @@ const MakerParamDef makerSeesawParams[] = {
     {"Stiffness", PARAM_NUMBER, WRITE_SET, 0, "SeesawBehaviour", "rotational-friction", 0, 0, 20,
      0.5f, 1, 0, 0},
     {"Level speed", PARAM_NUMBER, WRITE_SET, 0, "SeesawBehaviour", "max-adjust-speed", 0, 0.5f, 20,
-     0.5f, 5, 0, 0}};
+     0.5f, 5, 0, 0},
+    {"Show pivot", PARAM_TOGGLE, WRITE_SET, 0, "SeesawBehaviour", "maker-show-pivot", 0, 0, 1, 1, 1,
+     "No|Yes", 0}};
 
 const MakerParamDef makerSpinnerParams[] = {
     {"Spin speed", PARAM_NUMBER, WRITE_SET, 0, "RotatingBehaviour", "rotation-speed", 0, -240, 240,
      10, 90, 0, "deg/s"},
     {"Spin power", PARAM_NUMBER, WRITE_SET, 0, "RotatingBehaviour", "rotation-power", 0, 10, 1000,
-     10, 150, 0, 0}};
+     10, 150, 0, 0},
+    {"Show pivot", PARAM_TOGGLE, WRITE_SET, 0, "RotatingBehaviour", "maker-show-pivot", 0, 0, 1, 1, 1,
+     "No|Yes", 0}};
 
 // Each hit removes one point, so the cracks advance hit by hit.
 const MakerParamDef makerBreakableParams[] = {
@@ -992,6 +999,44 @@ const MakerParamDef makerPotionParams[] = {
 const u64 MAKER_CLASS_CANNON_RIGHT = 303150949257ULL;
 const u64 MAKER_CLASS_CANNON_LEFT = 117211337098ULL;
 
+const MakerParamDef makerMalmagozParams[] = {
+    {"Mirror", PARAM_TOGGLE, WRITE_SET, 0, "FinalBossBehaviour", "maker-mirror", 0, 0, 1, 1, 0},
+    {"Invincible", PARAM_TOGGLE, WRITE_SET, 0, "FinalBossBehaviour", "maker-invincible", 0, 0, 1, 1, 0},
+    {"Hits to defeat", PARAM_NUMBER, WRITE_SET, 0, "FinalBossBehaviour", "maker-hits", 0, 1, 12, 1, 1},
+    {"Chase speed", PARAM_NUMBER, WRITE_SET, 0, "FinalBossBehaviour", "maker-chase", 0, 20, 440, 20, 220, 0, "px/s"},
+    {"Hover offset", PARAM_NUMBER, WRITE_SET, 0, "FinalBossBehaviour", "maker-height", 0, -320, 320, 16, 0, 0, "px"},
+    {"Hover range", PARAM_NUMBER, WRITE_SET, 0, "FinalBossBehaviour", "maker-hover", 0, 0, 192, 8, 80, 0, "px"},
+    {"Hover period", PARAM_NUMBER, WRITE_SET, 0, "FinalBossBehaviour", "maker-period", 0, 2, 24, 1, 12, 0, "s"},
+    {"Fire bullets", PARAM_TOGGLE, WRITE_SET, 0, "FinalBossBehaviour", "maker-fire", 0, 0, 1, 1, 1},
+    {"Fire interval", PARAM_NUMBER, WRITE_SET, 0, "FinalBossBehaviour", "maker-interval", 0, .5f, 10, .5f, 2.5f, 0, "s"},
+    {"Bullet speed", PARAM_NUMBER, WRITE_SET, 0, "FinalBossBehaviour", "maker-speed", 0, 30, 600, 10, 180, 0, "px/s"},
+    {"Summon enemies", PARAM_TOGGLE, WRITE_SET, 0, "FinalBossBehaviour", "maker-summon", 0, 0, 1, 1, 1},
+    {"Summon interval", PARAM_NUMBER, WRITE_SET, 0, "FinalBossBehaviour", "maker-summon-interval", 0, 2, 30, .5f, 6, 0, "s"},
+    {"Summon group", PARAM_CHOICE, WRITE_SET, PARAM_USE_DEFAULT, "FinalBossBehaviour",
+     "maker-summon-group", 0, WIZARD_SUMMON_RANDOM, WIZARD_SUMMON_SPIKES, 1, WIZARD_SUMMON_RANDOM,
+     "Random|Bats|Blue Beetles|Birds|Fish|Frogs|Red Hoppers|Spiders|Ruin Turtles|Spike Blocks"}
+};
+
+const MakerParamDef makerMalmagozBulletParams[] = {
+    {"Trigger X radius", PARAM_NUMBER, WRITE_SET, 0, "FinalBossBulletBehaviour", "maker-range-x", 0, 16, 1024, 16, 288, 0, "px"},
+    {"Trigger Y radius", PARAM_NUMBER, WRITE_SET, 0, "FinalBossBulletBehaviour", "maker-range-y", 0, 16, 1024, 16, 160, 0, "px"},
+    {"Aim", PARAM_CHOICE, WRITE_SET, 0, "FinalBossBulletBehaviour", "maker-aim", 0, 0, 1, 1, 0, "Fixed angle|At Bean"},
+    {"Angle", PARAM_NUMBER, WRITE_SET, 0, "FinalBossBulletBehaviour", "maker-angle", 0, -180, 180, 5, 180, 0, "deg"},
+    {"Mirror", PARAM_TOGGLE, WRITE_SET, 0, "FinalBossBulletBehaviour", "maker-mirror", 0, 0, 1, 1, 0},
+    {"Speed", PARAM_NUMBER, WRITE_SET, 0, "FinalBossBulletBehaviour", "speed", 0, 30, 600, 10, 180, 0, "px/s"},
+    {"Travel limit", PARAM_NUMBER, WRITE_SET, 0, "FinalBossBulletBehaviour", "maker-travel", 0, 32, 4096, 32, 960, 0, "px"},
+    {"Fire mode", PARAM_CHOICE, WRITE_SET, 0, "FinalBossBulletBehaviour", "maker-repeat", 0, 0, 1, 1, 0, "Once|Repeat in range"},
+    {"First shot delay", PARAM_NUMBER, WRITE_SET, 0, "FinalBossBulletBehaviour", "maker-delay", 0, 0, 8, .1f, 0, 0, "s"},
+    {"Repeat interval", PARAM_NUMBER, WRITE_SET, 0, "FinalBossBulletBehaviour", "maker-interval", 0, .2f, 10, .1f, 1.5f, 0, "s"}
+};
+
+const MakerParamDef makerPerchParams[] = {
+    {"Show pole", PARAM_TOGGLE, WRITE_SET, 0, "HelperBirdPerchBehaviour", "maker-show-pole", 0,
+     0, 1, 1, 1, "No|Yes"},
+    {"Mirror", PARAM_TOGGLE, WRITE_SET, 0, "HelperBirdPerchBehaviour", "maker-mirror", 0,
+     0, 1, 1, 0, "No|Yes"},
+};
+
 const MakerObjectDef makerObjectDefs[] = {
     {"Bean Start", 0, OBJ_ITEM, OBJ_START, 0, 0, 32, 32, 0, 0, "Where Bean begins the course"},
     {"Gem", MAKER_CLASS_DIAMOND, OBJ_ITEM, OBJ_RESIZE_X | OBJ_RESIZE_Y, 32, 32, 32, 32,
@@ -1005,8 +1050,9 @@ const MakerObjectDef makerObjectDefs[] = {
     {"Goal Spring", MAKER_CLASS_GOAL, OBJ_ITEM, 0, 0, 0, 0, 0, 0, 0, "Finishes the course"},
     {"Helper Bird", 937947234821ULL, OBJ_ITEM, 0, 0, 0, 0, 0, MAKER_PARAMS(makerHelperParams),
      "Carries Bean upwards"},
-    {"Bird Perch", 678114862604ULL, OBJ_ITEM, 0, 0, 0, 0, 0, 0, 0, "Bell that recalls the bird"},
-    {"Blue Beetle", 14264481342587988014ULL, OBJ_ENEMY, 0, 0, 0, 0, 0,
+    {"Bird Perch", MAKER_CLASS_BIRD_PERCH, OBJ_ITEM, 0, 0, 0, 0, 0,
+     MAKER_PARAMS(makerPerchParams), "Bell that recalls the bird"},
+    {"Blue Beetle", MAKER_CLASS_BLUE_BEETLE, OBJ_ENEMY, 0, 0, 0, 0, 0,
      MAKER_PARAMS(makerWalkerParams), "Walker"},
     {"Red Beetle", 13516539842961264564ULL, OBJ_ENEMY, 0, 0, 0, 0, 0,
      MAKER_PARAMS(makerWalkerParams), "Fast walker"},
@@ -1030,6 +1076,10 @@ const MakerObjectDef makerObjectDefs[] = {
      "Swims diagonally and bounces off walls"},
     {"Spike Eye", 4615236400452776625ULL, OBJ_ENEMY, 0, 0, 0, 0, 0,
      MAKER_PARAMS(makerOscillatorParams), "Deadly patroller"},
+    {"Malmagoz", MAKER_CLASS_MALMAGOZ, OBJ_ENEMY, 0, 0, 0, 0, 0,
+     MAKER_PARAMS(makerMalmagozParams), "Follows the edge of the screen"},
+    {"Final Boss - Bullet", MAKER_CLASS_MALMAGOZ_BULLET, OBJ_ENEMY, 0, 0, 0, 0, 0,
+     MAKER_PARAMS(makerMalmagozBulletParams), "Launches when Bean enters its trigger area"},
     {"Mega Crusher", 481780730859ULL, OBJ_ENEMY, 0, 0, 0, 0, 0, MAKER_PARAMS(makerOscillatorParams),
      "Huge deadly block"},
     {"Spiked Block", 17501560557495693516ULL, OBJ_ENEMY, 0, 0, 0, 0, 0,
@@ -1048,9 +1098,9 @@ const MakerObjectDef makerObjectDefs[] = {
      MAKER_PARAMS(makerTrampolineParams), "Keeps Bean's bounce height"},
     {"Bouncer", 11607860035091918041ULL, OBJ_GIZMO, 0, 0, 0, 0, 0, MAKER_PARAMS(makerBouncerParams),
      "Pinball bumper"},
-    {"Seesaw", 17963251161137489403ULL, OBJ_GIZMO, 0, 0, 0, 0, 0, MAKER_PARAMS(makerSeesawParams),
+    {"Seesaw", MAKER_CLASS_SEESAW, OBJ_GIZMO, 0, 0, 0, 0, 0, MAKER_PARAMS(makerSeesawParams),
      "Tilts under weight"},
-    {"Spinner", 949589400903ULL, OBJ_GIZMO, 0, 0, 0, 0, 0, MAKER_PARAMS(makerSpinnerParams),
+    {"Spinner", MAKER_CLASS_SPINNER, OBJ_GIZMO, 0, 0, 0, 0, 0, MAKER_PARAMS(makerSpinnerParams),
      "Rotating seesaw"},
     {"Cloud Platform", 6181314796472045350ULL, OBJ_GIZMO, 0, 0, 0, 0, 0,
      MAKER_PARAMS(makerOscillatorParams), "Moving one-way cloud"},
@@ -1076,7 +1126,7 @@ const MakerObjectDef makerObjectDefs[] = {
      MAKER_PARAMS(makerPendulumParams), "Swinging spike ball"},
     {"Swing Platform", 16200670544389243959ULL, OBJ_GIZMO, 0, 0, 0, 0, 0,
      MAKER_PARAMS(makerPendulumParams), "Swinging platform"},
-    {"Magnet Floor", 670936219271ULL, OBJ_GIZMO, OBJ_RESIZE_X | OBJ_RESIZE_Y, 32, 32, 96, 32, 0, 0,
+    {"Magnet Floor", 670936219271ULL, OBJ_GIZMO, OBJ_RESIZE_X | OBJ_RESIZE_Y, 32, 32, 32, 32, 0, 0,
      "Holds Bean in place"},
     {"Switch", MAKER_CLASS_SWITCH, OBJ_GIZMO, 0, 0, 0, 0, 0, MAKER_PARAMS(makerSwitchParams),
      "Toggles switch blocks"},
@@ -1085,18 +1135,18 @@ const MakerObjectDef makerObjectDefs[] = {
     {"Touch Block", 11234016302369745107ULL, OBJ_GIZMO, 0, 0, 0, 0, 0,
      MAKER_PARAMS(makerTouchBlockParams), "Flips when touched"},
     {"Enemy Wall", 867386300540ULL, OBJ_GIZMO, OBJ_RESIZE_X | OBJ_RESIZE_Y | OBJ_INVISIBLE, 32, 32,
-     32, 64, 0, 0, "Barrier; stops enemies and blocks"},
+     32, 32, 0, 0, "Barrier; stops enemies and blocks"},
     {"Bean Wall", 794748294457ULL, OBJ_GIZMO, OBJ_RESIZE_X | OBJ_RESIZE_Y | OBJ_INVISIBLE, 32, 32,
-     32, 64, 0, 0, "Barrier; stops only Bean"},
+     32, 32, 0, 0, "Barrier; stops only Bean"},
     {"Mover Wall", 4480186787647947ULL, OBJ_GIZMO, OBJ_RESIZE_X | OBJ_RESIZE_Y | OBJ_INVISIBLE, 32,
-     32, 32, 64, 0, 0, "Invisible; turns back moving platforms and patrollers"},
+     32, 32, 32, 0, 0, "Invisible; turns back moving platforms and patrollers"},
     {"Water", 667806108659ULL, OBJ_AREA, OBJ_RESIZE_X | OBJ_RESIZE_Y | OBJ_FREE | OBJ_WATER, 16, 16,
      192, 96, MAKER_PARAMS(makerWaterParams), "Swimmable water with waves"},
     {"Wind", 101248216037ULL, OBJ_AREA, OBJ_RESIZE_X | OBJ_RESIZE_Y | OBJ_FREE | OBJ_WIND, 16, 16,
      64, 256, MAKER_PARAMS(makerWindParams), "Force field"},
-    {"Secret Area", 17963820257441817288ULL, OBJ_AREA,
+    {"Secret Area", MAKER_CLASS_SECRET_AREA, OBJ_AREA,
      OBJ_RESIZE_X | OBJ_RESIZE_Y | OBJ_FREE | OBJ_SECRET | OBJ_INVISIBLE, 16, 16, 128, 96, 0, 0,
-     "Fades the front layer while Bean is inside"},
+     "Makes covered Main and Front tiles passable and hides them while Bean is inside"},
     {"Bubbles", 677112438672ULL, OBJ_AREA, OBJ_RESIZE_X | OBJ_RESIZE_Y | OBJ_FREE | OBJ_PARTICLES,
      16, 16, 128, 128, MAKER_PARAMS(makerParticleParams), "Rising bubbles"},
     {"Vortex", 716596827098ULL, OBJ_AREA, OBJ_RESIZE_X | OBJ_RESIZE_Y | OBJ_FREE | OBJ_PARTICLES,
@@ -1447,6 +1497,17 @@ void makerPrepareHeader(MakerLevel &level) {
                    THUMB_START);
 }
 
+int makerFirstThemeBlock(int theme) {
+    if (makerCatalogReady)
+        for (int i = 0; i < makerCategoryCount[PIECE_BLOCK]; i++) {
+            int piece = makerCategoryList[PIECE_BLOCK][i];
+            const MakerPiece &p = makerPieces[piece];
+            if (p.group == theme && p.w == 32 && p.h == 32)
+                return piece;
+        }
+    return -1;
+}
+
 // A fresh course: theme defaults, a starting floor, a landing strip and the goal spring.
 void makerNewCourse(MakerLevel &level, int theme) {
     makerAllocate(level);
@@ -1466,15 +1527,7 @@ void makerNewCourse(MakerLevel &level, int theme) {
     h.jumpBest = 10;
     h.jumpPar = 15;
     level.tileCount = level.objectCount = 0;
-    int block = -1;
-    if (makerCatalogReady)
-        for (int i = 0; i < makerCategoryCount[PIECE_BLOCK]; i++) {
-            const MakerPiece &p = makerPieces[makerCategoryList[PIECE_BLOCK][i]];
-            if (p.group == h.theme && p.w == 32 && p.h == 32) {
-                block = makerCategoryList[PIECE_BLOCK][i];
-                break;
-            }
-        }
+    int block = makerFirstThemeBlock(h.theme);
     if (block >= 0) {
         const MakerPiece &p = makerPieces[block];
         for (int x = 0; x < h.width; x += 32) {

@@ -13,10 +13,13 @@ void worldSelectNativeChecks() {
     makerProfile = MakerProfile{};
     makerProfileLoaded = true;
     float oldW = viewW, oldH = viewH, oldScale = screenScale;
-    int oldStage = currentStage;
+    int oldStage = currentStage, oldLastWorld = campaignLastWorld;
+    int oldTitleWorldFocus = titleWorldFocus;
+    titleWorldFocus = 0;
     musicEnabled = soundEnabled = debugMode = false;
     interfaceEnabled = true;
     currentStage = 0;
+    campaignLastWorld = 1;
     navigate(18006219643615701355ULL);
     transitionTime = 0;
     int cards = 0;
@@ -160,10 +163,34 @@ void worldSelectNativeChecks() {
     check(
         !worldSelectPointerNative.down && !worldSelectPointerNative.dragged && !pointerHeld,
         "Navigation destroys an unfinished chapter gesture so later menus inherit no held pointer or drag");
+
+    confirm();
+    tickInterface(levelChangeFadeSeconds);
+    tickInterface(0);
+    moveFocus("focus-right");
+    tickInterface(.2f);
+    bool browsedDesert = screen == WORLD && selectedWorld == 4 && campaignLastWorld == 1;
+    moveFocus("focus-up");
+    confirm();
+    tickInterface(levelChangeFadeSeconds);
+    tickInterface(0);
+    bool returnedToTitle = screen == TITLE;
+    confirm();
+    tickInterface(levelChangeFadeSeconds);
+    tickInterface(0);
+    check(browsedDesert && returnedToTitle && screen == WORLD && selectedWorld == 4 &&
+              page.focus >= 0 && page.nodes[page.focus].world == 4 && campaignLastWorld == 1 &&
+              absf(page.cameraX - (center(page.nodes[page.focus].rect).x - viewW * .5f)) < .001f,
+          "Title Start restores an unentered chapter and immediately centers it without changing progress");
+
     currentStage = 0;
     progress.unlocked = stageCount - 1;
     navigate(18006219643615701355ULL);
-    activate(page, page.focus);
+    int crystalCard = -1;
+    for (int i = 0; i < page.level.objectCount; i++)
+        if (page.nodes[i].world == 2)
+            crystalCard = i;
+    activate(page, crystalCard);
     tickInterface(levelChangeFadeSeconds * .5f);
     check(screen == WORLD && levelChangeFade.action == LEVEL_CHANGE_NAVIGATE &&
               levelChangeFade.age == levelChangeFadeSeconds * .5f,
@@ -186,6 +213,15 @@ void worldSelectNativeChecks() {
     check(screen == WORLD && transitionTime == levelChangeFadeSeconds &&
               transitionDuration == levelChangeFadeSeconds,
           "The chapter view fades in over 350ms after returning from the stage selector");
+    check(screen == WORLD && currentStage == 0 && selectedWorld == 2 && page.focus >= 0 &&
+              page.nodes[page.focus].world == 2 &&
+              absf(page.cameraX - (center(page.nodes[page.focus].rect).x - viewW * .5f)) < .001f,
+          "Backing out of Crystal Peaks centers it even though the last played stage was Grasslands");
+    char lastWorldPath[MAX_PATH];
+    savePath(lastWorldPath, "last-world.dat");
+    int savedWorld = 0;
+    check(exactRead(lastWorldPath, &savedWorld, sizeof(savedWorld)) && savedWorld == 2,
+          "Opening a stage selector saves the last visited chapter without playing a stage");
     navigate(18006219643615701355ULL);
     int bossCard = -1;
     for (int i = 0; i < page.level.objectCount; i++)
@@ -199,11 +235,37 @@ void worldSelectNativeChecks() {
         bossCard >= 0 && screen == PLAY && current.props.num("bean-world") == 6 &&
             transitionTime == .35f && transitionDuration == .35f,
         "The final boss card retains the same native350msentry even though its target opens gameplay and Ready directly");
+
+    const int firstDesertStage = firstStageInWorld(4);
+    startStage(firstDesertStage - 1);
+    readyTimer = 0;
+    finish();
+    bool clearRemembered = campaignLastWorld == 4;
+    // Expose the authored Next button without waiting for the results animation.
+    goalLaunch.age = 2;
+    int nextButton = -1;
+    for (int i = 0; i < hudScene.level.objectCount; i++)
+        if (hudScene.nodes[i].object->has("LevelCompleteContinueButton"))
+            nextButton = i;
+    activate(hudScene, nextButton);
+    tickInterface(levelChangeFadeSeconds);
+    tickInterface(0);
+    bool continued = screen == SELECT && page.level.id == worldScenes[3] && page.focus >= 0 &&
+                     page.nodes[page.focus].stage == firstDesertStage;
+    cancel();
+    tickInterface(levelChangeFadeSeconds);
+    tickInterface(0);
+    check(clearRemembered && continued && screen == WORLD && selectedWorld == 4 && page.focus >= 0 &&
+              page.nodes[page.focus].world == 4 &&
+              absf(page.cameraX - (center(page.nodes[page.focus].rect).x - viewW * .5f)) < .001f,
+          "The 1-8 Next button opens the selector on 2-1 and Back centers the Desert card");
     navigate(titleAttractTitle);
     viewW = oldW;
     viewH = oldH;
     screenScale = oldScale;
     currentStage = oldStage;
+    campaignLastWorld = oldLastWorld;
+    titleWorldFocus = oldTitleWorldFocus;
     pointerHeld = pointerDragged = false;
     worldSelectPointerNative = WorldSelectPointerNative{};
     interfaceEnabled = oldInterface;

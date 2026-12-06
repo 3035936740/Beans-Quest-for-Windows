@@ -1,5 +1,7 @@
 #pragma once
 
+#include <stddef.h>
+
 // Course-maker data model and storage. Courses live in saves/maker as versioned, checksummed files
 // written atomically; play records sit in the course header and reset whenever its content changes.
 
@@ -8,7 +10,7 @@ enum {
     MAKER_PAGE = 12,
     MAKER_MAX_TILES = 8000,
     MAKER_MAX_OBJECTS = 1500,
-    MAKER_MAX_PARAMS = 12,
+    MAKER_MAX_PARAMS = 13,
     MAKER_NAME = 32,
     MAKER_THUMB_W = 96,
     MAKER_THUMB_H = 32,
@@ -38,6 +40,8 @@ const u64 MAKER_CLASS_BEAN = 11120285848841938423ULL;
 const u64 MAKER_CLASS_CAMERA = 6094896174703657971ULL;
 const u64 MAKER_CLASS_DIAMOND = 314060601782828169ULL;
 const u64 MAKER_CLASS_AXOLOTL = 13485834099348442826ULL;
+const u64 MAKER_CLASS_BIRD_PERCH = 678114862604ULL;
+const u64 MAKER_CLASS_SECRET_AREA = 17963820257441817288ULL;
 const u64 MAKER_CLASS_POTION = 8048939671444015ULL;
 const u64 MAKER_CLASS_GOAL = 11867101362052293448ULL;
 const u64 MAKER_CLASS_CHECKPOINT = 11580609897187444548ULL;
@@ -106,7 +110,8 @@ struct MakerProfile {
 
 const u32 MAKER_MAGIC = 0x4b4d5142;   // "BQMK"
 const u32 MAKER_PROFILE = 0x504d5142; // "BQMP"
-const u32 MAKER_VERSION = 2;          // 2: twelve parameters per object
+const u32 MAKER_VERSION = 3;          // 3: summon group parameter
+const u32 MAKER_V2_OBJECT_BYTES = offsetof(MakerObject, param) + 12 * sizeof(float);
 
 MakerProfile makerProfile;
 bool makerProfileLoaded;
@@ -214,7 +219,8 @@ u8 *makerReadWhole(const char *path, u32 *size) {
 }
 
 bool makerValidHeader(const MakerHeader &h) {
-    return h.magic == MAKER_MAGIC && h.version == MAKER_VERSION && h.tileCount >= 0 &&
+    return h.magic == MAKER_MAGIC && (h.version == 2 || h.version == MAKER_VERSION) &&
+           h.tileCount >= 0 &&
            h.tileCount <= MAKER_MAX_TILES && h.objectCount >= 0 &&
            h.objectCount <= MAKER_MAX_OBJECTS && h.width >= MAKER_MIN_W && h.width <= MAKER_MAX_W &&
            h.height >= MAKER_MIN_H && h.height <= MAKER_MAX_H;
@@ -245,8 +251,9 @@ bool makerLoadLevel(int slot, MakerLevel &level) {
     if (size >= sizeof(MakerHeader) + 4) {
         MakerHeader h;
         memcpy(&h, bytes, sizeof(h));
+        const u32 objectBytes = h.version == 2 ? MAKER_V2_OBJECT_BYTES : sizeof(MakerObject);
         u32 expected = sizeof(MakerHeader) + h.tileCount * sizeof(MakerTile) +
-                       h.objectCount * sizeof(MakerObject) + 4;
+                       h.objectCount * objectBytes + 4;
         if (makerValidHeader(h) && size == expected &&
             *(u32 *)(bytes + size - 4) == hashBytes(bytes, size - 4)) {
             level.head = h;
@@ -254,8 +261,16 @@ bool makerLoadLevel(int slot, MakerLevel &level) {
             level.tileCount = h.tileCount;
             level.objectCount = h.objectCount;
             memcpy(level.tiles, bytes + sizeof(MakerHeader), h.tileCount * sizeof(MakerTile));
-            memcpy(level.objects, bytes + sizeof(MakerHeader) + h.tileCount * sizeof(MakerTile),
-                   h.objectCount * sizeof(MakerObject));
+            const u8 *objects = bytes + sizeof(MakerHeader) + h.tileCount * sizeof(MakerTile);
+            if (h.version == 2) {
+                for (int i = 0; i < h.objectCount; i++) {
+                    MakerObject &object = level.objects[i];
+                    memset(&object, 0, sizeof(object));
+                    memcpy(&object, objects + i * objectBytes, objectBytes);
+                    object.setMask &= (1u << 12) - 1;
+                }
+            } else
+                memcpy(level.objects, objects, h.objectCount * sizeof(MakerObject));
             ok = true;
         }
     }

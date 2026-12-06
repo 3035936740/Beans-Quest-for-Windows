@@ -447,6 +447,82 @@ struct MakerTileBuilder {
     }
 };
 
+int makerCollectSecretAreas(const MakerLevel &course, Rect *bounds, int *objectIndices = 0) {
+    int count = 0;
+    for (int i = 0; i < course.objectCount; i++) {
+        const MakerObject &o = course.objects[i];
+        if (o.klass != MAKER_CLASS_SECRET_AREA)
+            continue;
+        bounds[count] = makerCentered(o.x, o.y, o.w, o.h);
+        if (objectIndices)
+            objectIndices[count] = i;
+        count++;
+    }
+    return count;
+}
+
+int makerSecretAreaForTile(const MakerTile &tile, const Rect *areas, int count,
+                           float dx = 0, float dy = 0) {
+    if (tile.layer == MAKER_BACK)
+        return -1;
+    // Treat each placed tile as a unit, including tiles just touching an area's border.
+    Vec midpoint = v((tile.l + tile.r) * .5f + dx, (tile.b + tile.t) * .5f + dy);
+    for (int i = 0; i < count; i++) {
+        const Rect &r = areas[i];
+        if (midpoint.x >= r.l && midpoint.x < r.r && midpoint.y >= r.b && midpoint.y < r.t)
+            return i;
+    }
+    return -1;
+}
+
+bool makerTileCoveredBySecret(const MakerLevel &course, const MakerTile &tile) {
+    for (int i = 0; i < course.objectCount; i++) {
+        const MakerObject &o = course.objects[i];
+        if (o.klass == MAKER_CLASS_SECRET_AREA) {
+            const Rect area = makerCentered(o.x, o.y, o.w, o.h);
+            if (makerSecretAreaForTile(tile, &area, 1) >= 0)
+                return true;
+        }
+    }
+    return false;
+}
+
+int makerSecretRoomRoot(int *parent, int area) {
+    while (area != parent[area]) {
+        parent[area] = parent[parent[area]];
+        area = parent[area];
+    }
+    return area;
+}
+
+// Overlapping areas share their room so touching multiple sensors in a connected room drives one native layer fade.
+int makerAssignSecretRooms(const Rect *areas, int count, int *rooms) {
+    if (!count)
+        return 0;
+    int *parent = (int *)mkAlloc(sizeof(int) * count);
+    for (int i = 0; i < count; i++) {
+        parent[i] = i;
+        for (int j = 0; j < i; j++)
+            if (overlaps(areas[i], areas[j])) {
+                int a = makerSecretRoomRoot(parent, i), b = makerSecretRoomRoot(parent, j);
+                if (a < b)
+                    parent[b] = a;
+                else
+                    parent[a] = b;
+            }
+    }
+    int roomCount = 0;
+    for (int i = 0; i < count; i++) {
+        int root = makerSecretRoomRoot(parent, i);
+        if (root == i)
+            rooms[i] = roomCount++;
+        else
+            rooms[i] = rooms[root];
+    }
+    mkFree(parent);
+    return roomCount;
+}
+
 struct MakerGeometryBuilder {
     Geometry *items;
     int count, capacity;
@@ -465,7 +541,8 @@ struct MakerGeometryBuilder {
 
 // Trace the boundary of the solid raster into counter-clockwise loops (holes run clockwise).
 // At a vertex shared only by diagonal neighbours the walk turns left, keeping regions apart.
-void makerTraceSolids(const MakerLevel &course, MakerGeometryBuilder &out, Arena &m) {
+void makerTraceSolids(const MakerLevel &course, const int *secretCovers,
+                      MakerGeometryBuilder &out, Arena &m) {
     const MakerHeader &h = course.head;
     float ox = -64, oy = -64;
     int gw = (h.width + 128) / MAKER_CELL + 1, gh = (h.height + 128) / MAKER_CELL + 1;
@@ -476,7 +553,7 @@ void makerTraceSolids(const MakerLevel &course, MakerGeometryBuilder &out, Arena
         Rect r;
         if (i < course.tileCount) {
             const MakerTile &t = course.tiles[i];
-            if (t.collide != COLLIDE_SOLID)
+            if (t.collide != COLLIDE_SOLID || secretCovers[i] >= 0)
                 continue;
             r = Rect{t.l, t.b, t.r, t.t};
         } else {
@@ -583,9 +660,22 @@ void makerTraceSolids(const MakerLevel &course, MakerGeometryBuilder &out, Arena
     }
 }
 
-void makerBakeGeometry(const MakerLevel &course, Level &l, Arena &m) {
+void makerBakeGeometry(const MakerLevel &course, Level &l, Arena &m,
+                       const int *secretCovers = 0) {
+    int *localCovers = 0;
+    if (!secretCovers) {
+        localCovers = (int *)mkAlloc(sizeof(int) * course.tileCount);
+        Rect *areas = (Rect *)mkAlloc(sizeof(Rect) * course.objectCount);
+        int count = makerCollectSecretAreas(course, areas);
+        for (int i = 0; i < course.tileCount; i++)
+            localCovers[i] = makerSecretAreaForTile(course.tiles[i], areas, count);
+        mkFree(areas);
+        secretCovers = localCovers;
+    }
     int platforms = 0, slopes = 0;
     for (int i = 0; i < course.tileCount; i++) {
+        if (secretCovers[i] >= 0)
+            continue;
         platforms += course.tiles[i].collide == COLLIDE_ONEWAY;
         slopes += course.tiles[i].collide >= COLLIDE_SLOPE_BR;
     }
@@ -593,7 +683,7 @@ void makerBakeGeometry(const MakerLevel &course, Level &l, Arena &m) {
     out.capacity = 4096 + platforms + slopes;
     out.items = m.array<Geometry>(out.capacity);
     out.count = 0;
-    makerTraceSolids(course, out, m);
+    makerTraceSolids(course, secretCovers, out, m);
     // One-way tops: equal heights that touch merge into one line, like the authored platforms.
     if (platforms) {
         makerScratchReset();
@@ -601,7 +691,7 @@ void makerBakeGeometry(const MakerLevel &course, Level &l, Arena &m) {
         int n = 0;
         for (int i = 0; i < course.tileCount; i++) {
             const MakerTile &t = course.tiles[i];
-            if (t.collide != COLLIDE_ONEWAY)
+            if (t.collide != COLLIDE_ONEWAY || secretCovers[i] >= 0)
                 continue;
             float y = (float)makerRound(t.t - t.surface);
             seg[n * 2] = Vec{(float)makerRound(t.l), y};
@@ -635,7 +725,7 @@ void makerBakeGeometry(const MakerLevel &course, Level &l, Arena &m) {
     }
     for (int i = 0; i < course.tileCount; i++) {
         const MakerTile &t = course.tiles[i];
-        if (t.collide < COLLIDE_SLOPE_BR || t.collide >= COLLIDE_KINDS)
+        if (t.collide < COLLIDE_SLOPE_BR || t.collide >= COLLIDE_KINDS || secretCovers[i] >= 0)
             continue;
         float l = (float)makerRound(t.l), b = (float)makerRound(t.b), r = (float)makerRound(t.r),
               top = (float)makerRound(t.t);
@@ -665,6 +755,7 @@ void makerBakeGeometry(const MakerLevel &course, Level &l, Arena &m) {
     }
     l.geometryCount = out.count;
     l.geometry = out.items;
+    mkFree(localCovers);
 }
 
 int makerObjectEntities(const MakerObject &o, const MakerObjectDef &d) {
@@ -681,6 +772,10 @@ int makerObjectEntities(const MakerObject &o, const MakerObjectDef &d) {
         n++;
     if (o.klass == MAKER_CLASS_SWITCH)
         n++;
+    if (o.klass == MAKER_CLASS_MALMAGOZ && makerParam(o, d, makerParamByKey(d, "maker-summon")) > .5f) {
+        int group = makerRound(makerParam(o, d, makerParamByKey(d, "maker-summon-group")));
+        n += (group == WIZARD_SUMMON_RANDOM ? WIZARD_SUMMON_SPIKES : 1) * WIZARD_SUMMON_GROUP_SIZE;
+    }
     if (d.flags & OBJ_WATER)
         n += 2;
     if (d.flags & OBJ_WIND)
@@ -716,10 +811,163 @@ void makerAddWaterParticles(MakerObjectList &list, Rect rect, int layer, Arena &
     }
 }
 
-// Objects for one placed item, including automatic water and wind decoration.
-void makerBakeObject(const MakerObject &mo, const MakerObjectDef &d, MakerObjectList &list,
+struct MakerTrack {
+    float begin, end, across;
+    bool vertical;
+};
+
+MakerTrack makerTrack(const MakerObject &o, const MakerObjectDef &d) {
+    int setting = makerParamByKey(d, "maker-show-track");
+    if (setting < 0 || makerParam(o, d, setting) < .5f)
+        return {};
+    MakerOscillator motion = makerOscillator(o, d);
+    float along = motion.vertical ? o.y : o.x;
+    float begin = along - motion.travel * motion.start;
+    return MakerTrack{begin, begin + motion.travel, motion.vertical ? -o.x : o.y, motion.vertical};
+}
+
+Rect makerTrackBounds(const MakerTrack &track) {
+    return track.vertical
+               ? Rect{-track.across - 8, track.begin - 8, -track.across + 8, track.end + 8}
+               : Rect{track.begin - 8, track.across - 8, track.end + 8, track.across + 8};
+}
+
+template <class Emit>
+void makerTrackQuads(const MakerTrack &track, const Emit &emit) {
+    if (track.end <= track.begin)
+        return;
+    const float across = track.across;
+    auto piece = [&](float l, float r, bool marker) {
+        MakerTile q = {};
+        q.group = 2;
+        const float b = across - 8, t = across + 8;
+        const float endV = 128 + r - l;
+        const float rail[8] = {899, 128, 899, endV, 883, 128, 883, endV};
+        const float cap[8] = {61, 1014, 77, 1014, 61, 998, 77, 998};
+        const float *uv = marker ? cap : rail;
+        if (track.vertical) {
+            q.l = -t;
+            q.b = l;
+            q.r = -b;
+            q.t = r;
+            const int rotated[4] = {2, 0, 3, 1};
+            for (int i = 0; i < 4; i++) {
+                q.uv[i * 2] = uv[rotated[i] * 2] / 1024;
+                q.uv[i * 2 + 1] = uv[rotated[i] * 2 + 1] / 1024;
+            }
+        } else {
+            q.l = l;
+            q.b = b;
+            q.r = r;
+            q.t = t;
+            for (int i = 0; i < 8; i++)
+                q.uv[i] = uv[i] / 1024;
+        }
+        emit(q);
+    };
+    float length = track.end - track.begin;
+    for (int i = 0; i * 16 < length; i++) {
+        float l = track.begin + i * 16, span = minf(16, length - i * 16);
+        // The atlas stores the straight rail sideways. Crop the last repeat to the true endpoint.
+        piece(l, l + span, false);
+    }
+    piece(track.begin - 8, track.begin + 8, true);
+    piece(track.end - 8, track.end + 8, true);
+}
+
+bool makerPerchPoleEnabled(const MakerObject &o, const MakerObjectDef &d) {
+    return makerParam(o, d, makerParamByKey(d, "maker-show-pole")) > .5f;
+}
+
+bool makerPerchMirrored(const MakerObject &o, const MakerObjectDef &d) {
+    return makerParam(o, d, makerParamByKey(d, "maker-mirror")) > .5f;
+}
+
+float makerPerchGround(const MakerLevel &course, float left, float right, float ceiling) {
+    float ground = 0;
+    left = maxf(0, left);
+    right = minf((float)course.head.width, right);
+    if (right <= left)
+        return ground;
+
+    for (int i = 0; i < course.tileCount; i++) {
+        const MakerTile &tile = course.tiles[i];
+        float l = maxf(tile.l, left), r = minf(tile.r, right);
+        if (tile.collide == COLLIDE_NONE || r <= l || tile.t <= ground || tile.b > ceiling ||
+            makerTileCoveredBySecret(course, tile))
+            continue;
+        float bottom = tile.b, top = tile.t;
+        float height = top - bottom;
+        float width = tile.r - tile.l;
+        switch (tile.collide) {
+        case COLLIDE_ONEWAY:
+            bottom = top = tile.t - tile.surface;
+            break;
+        case COLLIDE_SLOPE_BR:
+            top = bottom + height * (r - tile.l) / width;
+            break;
+        case COLLIDE_SLOPE_BL:
+            top = bottom + height * (tile.r - l) / width;
+            break;
+        case COLLIDE_SLOPE_TR:
+            bottom += height * (tile.r - r) / width;
+            break;
+        case COLLIDE_SLOPE_TL:
+            bottom += height * (l - tile.l) / width;
+            break;
+        default:
+            break;
+        }
+        if (bottom <= ceiling)
+            ground = maxf(ground, minf(top, ceiling));
+    }
+
+    for (int i = 0; i < course.objectCount; i++) {
+        const MakerObject &o = course.objects[i];
+        if (o.klass != 670936219271ULL && o.klass != 867386300540ULL &&
+            o.klass != 794748294457ULL && o.klass != 4480186787647947ULL)
+            continue;
+        Rect block = makerCentered(o.x, o.y, o.w, o.h);
+        if (block.l < right && block.r > left && block.b <= ceiling)
+            ground = maxf(ground, minf(block.t, ceiling));
+    }
+    return ground;
+}
+
+int makerPerchPoleQuads(const MakerLevel &course, const MakerObject &o, const MakerObjectDef &d,
+                       MakerTile (&quads)[2]) {
+    if (!makerPerchPoleEnabled(o, d))
+        return 0;
+    bool mirror = makerPerchMirrored(o, d);
+    const float shaftL = o.x + (mirror ? -22 : 18), shaftR = shaftL + 4;
+    const float shoulder = o.y + 33;
+    const float ground = makerPerchGround(course, shaftL, shaftR, shoulder);
+    for (int i = 0; i < 2; i++) {
+        MakerTile &quad = quads[i];
+        quad = {};
+        quad.group = 3;
+        bool cap = i == 0;
+        quad.l = cap ? o.x + (mirror ? -22 : -4) : shaftL;
+        quad.r = cap ? o.x + (mirror ? 4 : 22) : shaftR;
+        quad.b = cap ? shoulder : ground;
+        quad.t = cap ? shoulder + 4 : shoulder;
+        // The pole is packed sideways in the Sky Ruins atlas.
+        const float bottomU = (cap ? 5.0f : 36.5f) / 1024;
+        const float topU = (cap ? 1.0f : 36.5f) / 1024;
+        const float nearV = (cap ? 465.0f : 487.0f) / 512;
+        const float farV = 491.0f / 512;
+        const float l = mirror ? farV : nearV, r = mirror ? nearV : farV;
+        const float uv[8] = {bottomU, l, bottomU, r, topU, l, topU, r};
+        memcpy(quad.uv, uv, sizeof(uv));
+    }
+    return ground < shoulder ? 2 : 1;
+}
+
+// Objects for one placed item, including automatic decoration.
+void makerBakeObject(const MakerLevel &course, const MakerObject &mo, const MakerObjectDef &d,
+                     MakerObjectList &list,
                      MakerTileBuilder &tiles, MakerTextureTable &textures, int objectLayer,
-                     int frontLayer, Arena &m) {
+                     int frontLayer, int secretLayer, Arena &m) {
     u64 klass = makerEffectiveClass(mo, d);
     Object *c = makerClass(klass);
     if (!c)
@@ -727,7 +975,7 @@ void makerBakeObject(const MakerObject &mo, const MakerObjectDef &d, MakerObject
     bool sized = c->base == 7 || c->base == 6 || c->base == 5;
     Rect rect = sized ? makerCentered(mo.x, mo.y, mo.w, mo.h)
                       : shifted(c->rect, mo.x - center(c->rect).x, mo.y - center(c->rect).y);
-    int layer = (d.flags & OBJ_SECRET) ? frontLayer : objectLayer;
+    int layer = (d.flags & OBJ_SECRET) ? secretLayer : objectLayer;
     Object *o = makerAddClass(list, klass, rect, layer, m);
     if (!o)
         return;
@@ -739,6 +987,23 @@ void makerBakeObject(const MakerObject &mo, const MakerObjectDef &d, MakerObject
         makerSetInt(o->props, "actlet-height", d.cellH > 0 ? d.cellH : 32, m);
     }
     makerApplyParams(*o, mo, d, m);
+    makerTrackQuads(makerTrack(mo, d), [&](const MakerTile &q) {
+        tiles.quad(objectLayer, o->z - 1, textures.map(q.group, q.texture),
+                   q.l, q.b, q.r, q.t, q.uv);
+    });
+    if (klass == MAKER_CLASS_BIRD_PERCH) {
+        MakerTile pole[2];
+        const int count = makerPerchPoleQuads(course, mo, d, pole);
+        for (int i = 0; i < count; i++) {
+            const MakerTile &q = pole[i];
+            tiles.quad(objectLayer, o->z - 1, textures.map(q.group, q.texture),
+                       q.l, q.b, q.r, q.t, q.uv);
+        }
+    }
+    if (klass == MAKER_CLASS_MALMAGOZ)
+        makerSetInt(o->props, "maker-wizard", 1, m);
+    if (klass == MAKER_CLASS_MALMAGOZ_BULLET)
+        makerSetInt(o->props, "maker-wizard-launcher", 1, m);
     if (klass == MAKER_CLASS_SWITCH)
         makerAddClass(list, MAKER_CLASS_SWITCH_ICON, makerCentered(mo.x, mo.y, 16, 16),
                       objectLayer, m);
@@ -792,12 +1057,13 @@ void makerBakeObject(const MakerObject &mo, const MakerObjectDef &d, MakerObject
 }
 
 // Bean's 32x32 start box overlaps a solid brick or a slope.
-bool makerSpawnBlocked(const MakerLevel &course, Vec p) {
+bool makerSpawnBlocked(const MakerLevel &course, Vec p, const int *secretCovers = 0) {
     for (int i = 0; i < course.tileCount; i++) {
         const MakerTile &t = course.tiles[i];
         if (t.collide != COLLIDE_SOLID && t.collide < COLLIDE_SLOPE_BR)
             continue;
-        if (t.l < p.x + 15 && t.r > p.x - 15 && t.b < p.y + 15 && t.t > p.y - 15)
+        if (t.l < p.x + 15 && t.r > p.x - 15 && t.b < p.y + 15 && t.t > p.y - 15 &&
+            !(secretCovers ? secretCovers[i] >= 0 : makerTileCoveredBySecret(course, t)))
             return true;
     }
     for (int i = 0; i < course.objectCount; i++) {
@@ -809,12 +1075,12 @@ bool makerSpawnBlocked(const MakerLevel &course, Vec p) {
 }
 
 // Keep a spawn inside the course and lift it out of solid bricks, which would trap Bean.
-Vec makerFreeSpawn(const MakerLevel &course, Vec p) {
+Vec makerFreeSpawn(const MakerLevel &course, Vec p, const int *secretCovers = 0) {
     const MakerHeader &h = course.head;
     p.x = clamp(p.x, 16, h.width - 16.0f);
     p.y = clamp(p.y, 16, h.height - 16.0f);
     for (Vec q = p; q.y <= h.height + 64; q.y += 8)
-        if (!makerSpawnBlocked(course, q))
+        if (!makerSpawnBlocked(course, q, secretCovers))
             return q;
     return p;
 }
@@ -1019,8 +1285,18 @@ void makerBakeCourse(MakerLevel &course, int slot, Level &l, Arena &m, const Vec
     MakerBgSource bg;
     makerOpenBackground(h, bg, m);
     int planCount = bg.planCount;
-    // Layers: backgrounds, then the course's back, main, object and front layers.
-    l.layerCount = planCount + 4;
+    Rect *secretAreas = m.array<Rect>(course.objectCount);
+    int *secretObjects = m.array<int>(course.objectCount);
+    int secretCount = makerCollectSecretAreas(course, secretAreas, secretObjects);
+    int *rooms = m.array<int>(secretCount);
+    int roomCount = makerAssignSecretRooms(secretAreas, secretCount, rooms);
+    int *secretCovers = m.array<int>(course.tileCount);
+    for (int i = 0; i < course.tileCount; i++)
+        secretCovers[i] = makerSecretAreaForTile(course.tiles[i], secretAreas, secretCount);
+
+    // Draw secret covers over the player, with their own native reveal layers.
+    int firstSecretLayer = planCount + 4;
+    l.layerCount = firstSecretLayer + roomCount;
     l.layers = m.array<Layer>(l.layerCount);
     makerBackgroundLayers(bg, l.layers);
     for (int i = planCount; i < l.layerCount; i++) {
@@ -1035,8 +1311,17 @@ void makerBakeCourse(MakerLevel &course, int slot, Level &l, Arena &m, const Vec
         front = planCount + 3;
     MakerTextureTable textures;
     textures.reset();
-    // Each water area has a surface gradient and a deep fill quad.
+    // Areas and perches can use two quads. A track uses one batch regardless of its length.
     int quadBudget = course.tileCount + course.objectCount * 2 + 16, tileBudget = quadBudget;
+    for (int i = 0; i < course.objectCount; i++) {
+        const MakerObject &o = course.objects[i];
+        const MakerObjectDef *d = makerDefFor(o.klass);
+        if (!d)
+            continue;
+        MakerTrack track = makerTrack(o, *d);
+        if (track.end > track.begin)
+            quadBudget += 1 + (int)makerFloor((track.end - track.begin) / 16);
+    }
     makerBackgroundBudget(bg, &quadBudget, &tileBudget);
     MakerTileBuilder tiles;
     memset(&tiles, 0, sizeof(tiles));
@@ -1056,8 +1341,14 @@ void makerBakeCourse(MakerLevel &course, int slot, Level &l, Arena &m, const Vec
                 bool opaque = (t.flags & TILE_OPAQUE) != 0;
                 if (layer == MAKER_MAIN ? (pass == 0) != opaque : pass == 1)
                     continue;
-                tiles.quad(layerOf[layer], layer == MAKER_MAIN && pass == 1 ? 10 : 0,
-                           textures.map(t.group, t.texture), t.l, t.b, t.r, t.t, t.uv);
+                int drawLayer = layerOf[layer];
+                int z = layer == MAKER_MAIN && pass == 1 ? 10 : 0;
+                if (secretCovers[i] >= 0) {
+                    drawLayer = firstSecretLayer + rooms[secretCovers[i]];
+                    if (layer == MAKER_FRONT)
+                        z = 20;
+                }
+                tiles.quad(drawLayer, z, textures.map(t.group, t.texture), t.l, t.b, t.r, t.t, t.uv);
             }
     MakerObjectList list;
     list.capacity = bg.src.objectCount + course.objectCount * 4 + 8;
@@ -1065,7 +1356,7 @@ void makerBakeCourse(MakerLevel &course, int slot, Level &l, Arena &m, const Vec
     list.count = 0;
     list.nextId = 0x6d6b000000000000ULL | ((h.uid & 0xffffff) << 20);
     makerBackgroundObjects(bg, list, m);
-    Vec spawn = makerFreeSpawn(course, start ? *start : Vec{h.startX, h.startY});
+    Vec spawn = makerFreeSpawn(course, start ? *start : Vec{h.startX, h.startY}, secretCovers);
     Object *bean = makerAddClass(list, MAKER_CLASS_BEAN, makerCentered(spawn.x, spawn.y, 32, 32),
                                  objectsLayer, m);
     if (bean) {
@@ -1096,17 +1387,24 @@ void makerBakeCourse(MakerLevel &course, int slot, Level &l, Arena &m, const Vec
             makerSetNumber(*follow, "offset-y", clamp(h.cameraAheadY, -25, 25) / 100.0f, m);
         }
     }
-    int budget = MAX_ENTITIES - 96 - list.count;
+    // The cover tiles need their reveal sensors even on courses close to the actor limit.
+    int budget = MAX_ENTITIES - 96 - list.count - secretCount;
+    int nextSecret = 0;
     for (int i = 0; i < course.objectCount; i++) {
         const MakerObject &mo = course.objects[i];
         const MakerObjectDef *d = makerDefFor(mo.klass);
         if (!d || (d->flags & OBJ_START))
             continue;
-        int cost = makerObjectEntities(mo, *d);
-        if (cost > budget)
-            continue;
-        budget -= cost;
-        makerBakeObject(mo, *d, list, tiles, textures, objectsLayer, front, m);
+        int secretLayer = -1;
+        if (nextSecret < secretCount && i == secretObjects[nextSecret]) {
+            secretLayer = firstSecretLayer + rooms[nextSecret++];
+        } else {
+            int cost = makerObjectEntities(mo, *d);
+            if (cost > budget)
+                continue;
+            budget -= cost;
+        }
+        makerBakeObject(course, mo, *d, list, tiles, textures, objectsLayer, front, secretLayer, m);
     }
     makerAddWeather(h, list, front, m);
     l.objectCount = list.count;
@@ -1117,6 +1415,6 @@ void makerBakeCourse(MakerLevel &course, int slot, Level &l, Arena &m, const Vec
         memcpy(l.textures, textures.textures, sizeof(Texture) * textures.count);
     l.tileCount = tiles.count;
     l.tiles = tiles.tiles;
-    makerBakeGeometry(course, l, m);
+    makerBakeGeometry(course, l, m, secretCovers);
     makerScratchReset();
 }

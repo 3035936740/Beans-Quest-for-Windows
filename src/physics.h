@@ -40,6 +40,7 @@ float preStepVy;
 #include "spring_player_native.h"
 #include "trampoline_campaign_native.h"
 #include "projectiles.h"
+#include "maker_wizard_runtime.h"
 #include "bullet_source.h"
 #include "tom_contact.h"
 #include "checkpoint_native.h"
@@ -335,7 +336,7 @@ void restorePhysics() {
                                         : !e.state.gone) &&
                         !(e.crumble && e.state.active == 2) &&
                         ((!proximityControlled(e) && !e.motion) || e.state.active) &&
-                        (e.kind != BOSS || e.state.active <= 3) &&
+                        ((e.kind != BOSS && e.kind != MAKER_WIZARD) || e.state.active <= 3) &&
                         (e.kind != ALTERNATOR || activeBlock(e)));
         }
     for (int i = 0; i < entityCount; i++)
@@ -453,6 +454,11 @@ void rebuildPhysics() {
     if (!originalContacts)
         originalContacts = new OriginalContacts;
     physicsWorld->SetContactListener(originalContacts);
+    if (makerRun.active) {
+        if (!makerProjectileContactFilter)
+            makerProjectileContactFilter = new MakerProjectileContactFilter;
+        physicsWorld->SetContactFilter(makerProjectileContactFilter);
+    }
     memset(bodies, 0, sizeof(bodies));
     memset(shotBodies, 0, sizeof(shotBodies));
     memset(hinges, 0, sizeof(hinges));
@@ -543,7 +549,7 @@ void simulateBodies(float dt) {
         // FinalBoss SetPosition feeds BasePhysics::OnActorChanged0x11f3f8
         // even while its fixture is inactive. Keep the body at that pose:
         // an old arena-to-new-arena velocity would hit Box2D's128px step cap.
-        if (e.kind == BOSS) {
+        if (e.kind == BOSS || e.kind == MAKER_WIZARD) {
             body->SetTransform(b2Vec2(e.state.x * metres, e.state.y * metres),
                                nativePhysicsAngle(e));
             body->SetLinearVelocity(b2Vec2(0, 0));
@@ -552,7 +558,7 @@ void simulateBodies(float dt) {
                                         : !e.state.gone) &&
                         !(e.crumble && e.state.active == 2) &&
                         ((!proximityControlled(e) && !e.motion) || e.state.active) &&
-                        (e.kind != BOSS || e.state.active <= 3) &&
+                        ((e.kind != BOSS && e.kind != MAKER_WIZARD) || e.state.active <= 3) &&
                         (e.kind != ALTERNATOR || activeBlock(e)));
         if (oscillatorProxies[i])
             oscillatorProxies[i]->SetActive(body->IsActive());
@@ -783,7 +789,12 @@ void wizardHurt(Entity &boss) {
             oscillatorProxies[i]->SetActive(false);
     }
     for (int i = 0; i < MAX_PROJECTILES; i++)
-        bullets[i].life = 0;
+        if (bullets[i].life > 0) {
+            if (classes[bullets[i].klass].id == MAKER_CLASS_MALMAGOZ_BULLET)
+                dismissWizardProjectile(i);
+            else
+                bullets[i].life = 0;
+        }
     // Tom::MegaJump normalizes the authored direction and derives launch
     // speed from its power (0x3129e0); the final hit has a different vector.
     Entity &bean = entities[playerIndex];
@@ -1067,9 +1078,17 @@ void tick(float dt, bool left, bool right) {
     // Original CollisionWorld visits the newest body first. The authored
     // Wizard body is created after Tom, so its pending hit must be processed
     // before Tom consumes the same-step MegaJump request.
-    for (int i = 0; i < entityCount; i++)
-        if (entities[i].kind == BOSS && !entities[i].state.gone)
-            updateWizard(entities[i], dt);
+    for (int i = 0; i < entityCount; i++) {
+        Entity &e = entities[i];
+        if (e.state.gone)
+            continue;
+        if (e.kind == BOSS)
+            updateWizard(e, dt);
+        else if (e.kind == MAKER_WIZARD)
+            updateMakerWizard(e, dt);
+        else if (e.kind == MAKER_WIZARD_LAUNCHER)
+            updateMakerWizardLauncher(e, dt);
+    }
     Entity &p = entities[playerIndex];
     State &ps = p.state;
     tomJumpDiagnosticBegin(dt, left, right);
@@ -1133,7 +1152,7 @@ void tick(float dt, bool left, bool right) {
             advanceJumperAnimationNative(e, dt);
             advanceFishAnimationNative(e, dt);
         }
-        if (e.kind == BOSS)
+        if (e.kind == BOSS || e.kind == MAKER_WIZARD || e.kind == MAKER_WIZARD_LAUNCHER)
             continue;
         if (e.kind == PERCH)
             updateHelperPerchNative(e);
@@ -1141,6 +1160,11 @@ void tick(float dt, bool left, bool right) {
             advanceSpikeAnimation(e, dt);
         else if (!e.touch)
             s.timer += dt;
+        if (e.makerSummonGroup == WIZARD_SUMMON_SPIKES && s.timer > WIZARD_SUMMON_SPIKE_LIFE) {
+            const Props &boss = *entities[e.parent].source->behavior("FinalBossBehaviour");
+            dismissMakerWizardSummon(boss, i, boss.flag("maker-mirror"));
+            continue;
+        }
         if (e.breakable)
             e.turnCooldown = maxf(0, e.turnCooldown - dt);
         if (s.y < -500) {

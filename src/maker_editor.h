@@ -69,9 +69,11 @@ enum MakerCommand {
     CMD_PROP_DEC,
     CMD_PROP_INC,
     CMD_PROP_SIZE,
+    CMD_PROP_INPUT,
     CMD_PROP_ROTATE,
     CMD_PROP_DELETE,
     CMD_PROP_CLOSE,
+    CMD_PROP_PAGE,
     CMD_SET_NAME,
     CMD_SET_THEME,
     CMD_SET_BACKGROUND,
@@ -140,12 +142,16 @@ struct MakerEditor {
     int slot;
     bool open, dirty, edited;
     float camX, camY, zoom, age, weatherAge;
+    float camVelocityX, camVelocityY;
     int tool, layer, grid;
     MakerBrush brush, recent[MAKER_RECENT];
     int recentCount;
     int tab, world, scroll, pickerScroll;
     bool picker, showCollision, dimOthers, help, settings, nameEditing;
-    int propObject;
+    bool paramEditing, paramSelectAll, paramInvalid;
+    int paramInput;
+    char paramText[32];
+    int propObject, propPageObject, propPage;
     float mouseX, mouseY;
     int drag, dragButton;
     float dragWorldX, dragWorldY, dragMouseX, dragMouseY, dragCamX, dragCamY;
@@ -210,9 +216,18 @@ float edScreenY(float wy) {
     return (wy - makerEd.camY) * makerEd.zoom + edCanvasBottom();
 }
 
+float edCanvasRight() {
+    return makerEd.propObject >= 0 ? viewW - makerEd.propsW : viewW;
+}
+
 bool edInCanvas(float x, float y) {
-    float right = makerEd.propObject >= 0 ? viewW - makerEd.propsW : viewW;
-    return x >= 0 && x < right && y >= edCanvasBottom() && y < edCanvasTop();
+    return x >= 0 && x < edCanvasRight() && y >= edCanvasBottom() && y < edCanvasTop();
+}
+
+Vec edDragPoint(float x, float y) {
+    // Use the raw cursor for scrolling and keep the edit endpoint on the canvas.
+    return Vec{edWorldX(clamp(x, 0, edCanvasRight())),
+               edWorldY(clamp(y, edCanvasBottom(), edCanvasTop()))};
 }
 
 Rect edObjectRect(const MakerObject &o) {
@@ -699,6 +714,16 @@ void edPieceBrush(int piece) {
     edAutoBrushGrid();
 }
 
+void edEnsureBrush() {
+    if (makerEd.brush.object || makerEd.brush.tile.r > 0)
+        return;
+    int piece = makerFirstThemeBlock(makerEd.level.head.theme);
+    if (piece < 0 && makerCategoryCount[PIECE_BLOCK])
+        piece = makerCategoryList[PIECE_BLOCK][0];
+    if (piece >= 0)
+        edPieceBrush(piece);
+}
+
 void edDefBrush(int def) {
     MakerBrush &b = makerEd.brush;
     memset(&b, 0, sizeof(b));
@@ -844,10 +869,21 @@ int edAreaHandleAt(float wx, float wy) {
     return -1;
 }
 
-// What a click picks up: an item under the cursor, else an area by its handle.
+bool edStartAt(float wx, float wy);
+int edTileAt(float wx, float wy, int layer);
+
+// Select can grab an area from its interior. Pen still uses the frame or name tag.
 int edGrabAt(float wx, float wy) {
-    int o = edObjectAt(wx, wy);
-    return o >= 0 ? o : edAreaHandleAt(wx, wy);
+    int object = edObjectAt(wx, wy);
+    if (object >= 0)
+        return object;
+    int handle = edAreaHandleAt(wx, wy);
+    if (handle >= 0 || makerEd.tool != TOOL_SELECT || edStartAt(wx, wy))
+        return handle;
+    int area = edObjectAt(wx, wy, true);
+    if (area >= 0 && (makerEd.objectSel[area] || edTileAt(wx, wy, makerEd.layer) < 0))
+        return area;
+    return -1;
 }
 
 // Topmost tile of one layer; on the main layer overlays sit above opaque blocks.
@@ -1411,7 +1447,9 @@ const char *edAnimation(Actor *a, Object *c) {
 // Test play uses the normal player renderer and retains all of Bean's animations.
 void edDrawStartBean(Rect r, float alpha = 1) {
     Actor *bean = actor(MAKER_CLASS_BEAN);
-    drawActor(bean, r, "jump", 0, 0, false, 0, alpha);
+    // Gameplay samples the end of "jump" when Bean is falling at speed.
+    Animation *jump = animation(bean, "jump");
+    drawActor(bean, r, "jump", 0, 0, false, jump ? jump->count - 1 : 0, alpha);
 }
 
 // Random previews are stable while editing and never consume the gameplay random stream.
@@ -1599,6 +1637,17 @@ void edDrawDefIcon(int defIndex, Rect box, float time) {
     float w = d.cellW > 0 ? d.cellW : cr.r - cr.l, h = d.cellH > 0 ? d.cellH : cr.t - cr.b;
     Rect r;
     edFitRect(w, h, box, &r);
+    if (makerPivotPlatform(klass)) {
+        drawMakerPivotPlatform(klass, r, 0, true, 1);
+        return;
+    }
+    if (klass == MAKER_CLASS_MALMAGOZ) {
+        // The hand and hat extend slightly beyond the original body rectangle.
+        Vec mid = center(r);
+        r = makerCentered(mid.x, mid.y, (r.r - r.l) * .86f, (r.t - r.b) * .86f);
+        drawMakerWizardArtwork(r, false, time, "", time, 1);
+        return;
+    }
     bool breakable = c && c->has("BreakableBehaviour");
     drawActor(a, r, edAnimation(a, c), breakable ? 0 : time, 0, false, breakable ? 0 : -1);
     if (klass == MAKER_CLASS_SWITCH)
@@ -1662,6 +1711,24 @@ void edArrow(float x, float y, float dx, float dy, float length, u32 color) {
 // Behaviour previews: patrol paths, orbits, pendulum chains and firing directions.
 void edDrawObjectExtras(const MakerObject &o, const MakerObjectDef &d, bool strong) {
     u32 path = strong ? 0xffe070ff : 0xffe07070;
+    if (d.klass == MAKER_CLASS_MALMAGOZ_BULLET && strong) {
+        float rx = makerParam(o, d, makerParamByKey(d, "maker-range-x"));
+        float ry = makerParam(o, d, makerParamByKey(d, "maker-range-y"));
+        Rect trigger = {o.x - rx, o.y - ry, o.x + rx, o.y + ry};
+        edDashedLine(trigger.l, trigger.b, trigger.r, trigger.b, path);
+        edDashedLine(trigger.r, trigger.b, trigger.r, trigger.t, path);
+        edDashedLine(trigger.r, trigger.t, trigger.l, trigger.t, path);
+        edDashedLine(trigger.l, trigger.t, trigger.l, trigger.b, path);
+        if (makerParam(o, d, makerParamByKey(d, "maker-aim")) < .5f) {
+            float angle = makerParam(o, d, makerParamByKey(d, "maker-angle")) * .017453293f;
+            float side = makerParam(o, d, makerParamByKey(d, "maker-mirror")) > .5f ? -1 : 1;
+            edArrow(o.x, o.y, side * bqCos(angle), bqSin(angle), 44, path);
+        }
+    }
+    if (d.klass == MAKER_CLASS_MALMAGOZ && strong) {
+        float side = makerParam(o, d, makerParamByKey(d, "maker-mirror")) > .5f ? -1 : 1;
+        edArrow(o.x + 56 * side, o.y, side, 0, 36, path);
+    }
     Object *c = makerClass(makerEffectiveClass(o, d));
     if (!c)
         return;
@@ -1673,10 +1740,15 @@ void edDrawObjectExtras(const MakerObject &o, const MakerObjectDef &d, bool stro
         float x0 = o.x - ux * before, y0 = o.y - uy * before, x1 = o.x + ux * after,
               y1 = o.y + uy * after;
         if (osc.travel > 0) {
-            edDashedLine(x0, y0, x1, y1, path);
+            MakerTrack track = makerTrack(o, d);
+            if (track.end <= track.begin) {
+                edDashedLine(x0, y0, x1, y1, path);
+                if (strong) {
+                    mkRect(x0 - 2, y0 - 2, 4, 4, path);
+                    mkRect(x1 - 2, y1 - 2, 4, 4, path);
+                }
+            }
             if (strong) {
-                mkRect(x0 - 2, y0 - 2, 4, 4, path);
-                mkRect(x1 - 2, y1 - 2, 4, 4, path);
                 edArrow(o.x, o.y, ux * osc.sign, uy * osc.sign, 20, 0xffffffd0);
             }
         }
@@ -1813,6 +1885,8 @@ void edDrawObject(const MakerObject &o, float dx, float dy, float alpha, int ind
     m.x += dx;
     m.y += dy;
     Rect r = edObjectRect(m);
+    if (marks)
+        makerTrackQuads(makerTrack(m, *d), [&](const MakerTile &q) { edDrawTile(q, 0, 0, alpha); });
     if (d->flags & (OBJ_FREE | OBJ_INVISIBLE)) {
         u32 c = edAreaColor(*d);
         bool textured = false;
@@ -1861,7 +1935,22 @@ void edDrawObject(const MakerObject &o, float dx, float dy, float alpha, int ind
     if (out >= 0 && makerParamUsable(*d, out) && makerParam(m, *d, out) < 0.5f)
         anim = "off";
     float angle = makerEffectiveAngle(m, *d);
-    if (c && c->base == 7 && d->cellW > 0) {
+    bool beanPotion = klass == MAKER_CLASS_POTION && makerParam(m, *d, 0) > .5f;
+    if (klass == MAKER_CLASS_BIRD_PERCH) {
+        MakerTile pole[2];
+        const int count = marks ? makerPerchPoleQuads(makerEd.level, m, *d, pole) : 0;
+        for (int i = 0; i < count; i++)
+            edDrawTile(pole[i], 0, 0, alpha);
+        drawActor(a, r, anim, 0, angle, makerPerchMirrored(m, *d), -1, alpha);
+    } else if (beanPotion)
+        drawBeanPotion(a, r, anim, makerEd.age, angle, alpha);
+    else if (makerPivotPlatform(klass))
+        drawMakerPivotPlatform(klass, r, angle, makerParam(m, *d, makerParamByKey(*d, "maker-show-pivot")) > .5f,
+                              alpha);
+    else if (klass == MAKER_CLASS_MALMAGOZ)
+        drawMakerWizardArtwork(r, makerParam(m, *d, makerParamByKey(*d, "maker-mirror")) > .5f,
+                               makerEd.age, "", makerEd.age, alpha);
+    else if (c && c->base == 7 && d->cellW > 0) {
         // Only square spike cells rotate, so the cell grid never changes orientation.
         float cw = d->cellW, ch = d->cellH;
         for (float y = r.b; y < r.t - 0.5f; y += ch)
@@ -1896,7 +1985,7 @@ void edDrawObject(const MakerObject &o, float dx, float dy, float alpha, int ind
     const u32 colours[4] = {0xff4060ff, 0x4080ffff, 0x40d060ff, 0xffd040ff};
     u32 tagColour = colour > 0 ? colours[(colour - 1) & 3] : 0;
     if (klass == MAKER_CLASS_POTION)
-        tagColour = makerParam(m, *d, 0) > .5f ? 0x40d060ff : 0xb050e0ff;
+        tagColour = beanPotion ? 0x40d060ff : 0xb050e0ff;
     if (tagColour) {
         float size = 7 / makerEd.zoom;
         mkRect(r.r - size, r.t - size, size, size,
@@ -2024,7 +2113,8 @@ void edDrawGrid(float l, float b, float r, float t) {
 }
 
 // Visible tiles of one layer, batched into one quad list per atlas page run.
-void edDrawTiles(int layer, float alpha, float dx, float dy, bool selectedOnly) {
+void edDrawTiles(int layer, float alpha, float dx, float dy, bool selectedOnly,
+                 const Rect *secretAreas, int secretCount) {
     MakerLevel &l = makerEd.level;
     float vl = edWorldX(0) - dx, vr = edWorldX(viewW) - dx, vb = edWorldY(edCanvasBottom()) - dy,
           vt = edWorldY(edCanvasTop()) - dy;
@@ -2045,11 +2135,12 @@ void edDrawTiles(int layer, float alpha, float dx, float dy, bool selectedOnly) 
                 if (boundGroup >= 0)
                     glEnd();
                 edBindPage(t.group, t.texture);
-                glColor4f(1, 1, 1, alpha);
                 glBegin(GL_QUADS);
                 boundGroup = t.group;
                 boundPage = t.texture;
             }
+            const bool secret = makerSecretAreaForTile(t, secretAreas, secretCount, dx, dy) >= 0;
+            glColor4f(1, 1, 1, alpha * (secret ? .55f : 1));
             edQuad(t.l + dx, t.b + dy, t.r + dx, t.t + dy, t.uv);
         }
     if (boundGroup >= 0)
@@ -2059,7 +2150,8 @@ void edDrawTiles(int layer, float alpha, float dx, float dy, bool selectedOnly) 
 // Snapped move delta for the current drag, in world units.
 void edMoveDelta(float *dx, float *dy) {
     float g = (float)makerEd.grid;
-    float wx = edWorldX(makerEd.mouseX), wy = edWorldY(makerEd.mouseY);
+    Vec p = edDragPoint(makerEd.mouseX, makerEd.mouseY);
+    float wx = p.x, wy = p.y;
     *dx = makerRound((wx - makerEd.dragWorldX) / g) * g;
     *dy = makerRound((wy - makerEd.dragWorldY) / g) * g;
 }
@@ -2078,6 +2170,30 @@ void edBoundsDragSize(float wx, float wy, int *w, int *h) {
                         MAKER_MIN_H, MAKER_MAX_H);
 }
 
+enum MakerResizeEdge { RESIZE_RIGHT = 1, RESIZE_LEFT = 2, RESIZE_TOP = 4, RESIZE_BOTTOM = 8 };
+
+struct MakerResizeGrip {
+    Vec point;
+    int edges;
+};
+
+int edObjectResizeGrips(Rect r, int flags, MakerResizeGrip (&grips)[8]) {
+    Vec c = center(r);
+    const MakerResizeGrip candidates[] = {
+        {v(r.l, r.b), RESIZE_LEFT | RESIZE_BOTTOM}, {v(r.r, r.b), RESIZE_RIGHT | RESIZE_BOTTOM},
+        {v(r.l, r.t), RESIZE_LEFT | RESIZE_TOP}, {v(r.r, r.t), RESIZE_RIGHT | RESIZE_TOP},
+        {v(r.l, c.y), RESIZE_LEFT}, {v(r.r, c.y), RESIZE_RIGHT},
+        {v(c.x, r.b), RESIZE_BOTTOM}, {v(c.x, r.t), RESIZE_TOP}
+    };
+    int allowed = (flags & OBJ_RESIZE_X ? RESIZE_LEFT | RESIZE_RIGHT : 0) |
+                  (flags & OBJ_RESIZE_Y ? RESIZE_BOTTOM | RESIZE_TOP : 0);
+    int count = 0;
+    for (const MakerResizeGrip &g : candidates)
+        if ((g.edges & allowed) == g.edges)
+            grips[count++] = g;
+    return count;
+}
+
 // Keep the opposite edge anchored and retain the initial grip offset. The same object is
 // used for live artwork, selection handles, property values and the single undoable commit.
 MakerObject edResizeDragObject(float wx, float wy) {
@@ -2091,13 +2207,13 @@ MakerObject edResizeDragObject(float wx, float wy) {
     float dx = makerRound((wx - makerEd.dragWorldX) / cw) * cw,
           dy = makerRound((wy - makerEd.dragWorldY) / ch) * ch;
     Rect r = edObjectRect(o);
-    if (makerEd.resizeEdge == 1)
+    if (makerEd.resizeEdge & RESIZE_RIGHT)
         r.r = maxf(r.l + cw, r.r + dx);
-    if (makerEd.resizeEdge == 2)
+    if (makerEd.resizeEdge & RESIZE_LEFT)
         r.l = minf(r.r - cw, r.l + dx);
-    if (makerEd.resizeEdge == 3)
+    if (makerEd.resizeEdge & RESIZE_TOP)
         r.t = maxf(r.b + ch, r.t + dy);
-    if (makerEd.resizeEdge == 4)
+    if (makerEd.resizeEdge & RESIZE_BOTTOM)
         r.b = minf(r.t - ch, r.b + dy);
     o.w = r.r - r.l;
     o.h = r.t - r.b;
@@ -2120,11 +2236,22 @@ void edDrawCanvas() {
     if (makerEd.drag == DRAG_MOVE)
         edMoveDelta(&moveX, &moveY);
     bool dim = makerEd.dimOthers;
+    Vec dragPoint = edDragPoint(makerEd.mouseX, makerEd.mouseY);
     bool resizing = makerEd.drag == DRAG_RESIZE && makerEd.propObject >= 0 &&
                     makerEd.propObject < level.objectCount;
     MakerObject preview = {};
     if (resizing)
-        preview = edResizeDragObject(edWorldX(makerEd.mouseX), edWorldY(makerEd.mouseY));
+        preview = edResizeDragObject(dragPoint.x, dragPoint.y);
+    static Rect secretAreas[MAKER_MAX_OBJECTS];
+    static int secretObjects[MAKER_MAX_OBJECTS];
+    int secretCount = makerCollectSecretAreas(level, secretAreas, secretObjects);
+    for (int i = 0; i < secretCount; i++) {
+        int object = secretObjects[i];
+        if (resizing && object == makerEd.propObject)
+            secretAreas[i] = edObjectRect(preview);
+        else if (makerEd.drag == DRAG_MOVE && makerEd.objectSel[object])
+            secretAreas[i] = shifted(secretAreas[i], moveX, moveY);
+    }
     for (int layer = 0; layer < MAKER_LAYERS; layer++) {
         float alpha = dim && layer != makerEd.layer ? 0.35f : 1;
         if (layer == MAKER_FRONT) {
@@ -2139,14 +2266,26 @@ void edDrawCanvas() {
                 Object *c = d ? makerClass(d->klass) : 0;
                 if (c && c->has("WreckingBallControllerBehaviour"))
                     r = edPendulumParts(o, *d, false);
+                if (d && d->klass == MAKER_CLASS_BIRD_PERCH && makerPerchPoleEnabled(o, *d)) {
+                    r.b = minf(r.b, 0);
+                    r.t = maxf(r.t, o.y + 37);
+                }
+                if (d) {
+                    MakerTrack track = makerTrack(o, *d);
+                    if (track.end > track.begin) {
+                        Rect rail = makerTrackBounds(track);
+                        r = Rect{minf(r.l, rail.l), minf(r.b, rail.b), maxf(r.r, rail.r),
+                                 maxf(r.t, rail.t)};
+                    }
+                }
                 if (r.r < vl - 64 || r.l > vr + 64 || r.t < vb - 64 || r.b > vt + 64)
                     continue;
                 edDrawObject(o, 0, 0, 1, i);
             }
             float sx = h.startX, sy = h.startY;
             if (makerEd.drag == DRAG_START) {
-                sx = edSnapCoord(edWorldX(makerEd.mouseX), 32) + 16;
-                sy = edSnapCoord(edWorldY(makerEd.mouseY), 32) + 16;
+                sx = edSnapCoord(dragPoint.x, 32) + 16;
+                sy = edSnapCoord(dragPoint.y, 32) + 16;
                 edClampStart(&sx, &sy);
             }
             edDrawStartBean(makerCentered(sx, sy, 32, 32));
@@ -2159,11 +2298,11 @@ void edDrawCanvas() {
             if (makerEd.layer == MAKER_BACK && !dim)
                 alpha = 0.45f;
         }
-        edDrawTiles(layer, alpha, 0, 0, false);
+        edDrawTiles(layer, alpha, 0, 0, false, secretAreas, secretCount);
     }
     if (makerEd.drag == DRAG_MOVE) {
         for (int layer = 0; layer < MAKER_LAYERS; layer++)
-            edDrawTiles(layer, 0.8f, moveX, moveY, true);
+            edDrawTiles(layer, 0.8f, moveX, moveY, true, secretAreas, secretCount);
         for (int i = 0; i < level.objectCount; i++)
             if (makerEd.objectSel[i])
                 edDrawObject(level.objects[i], moveX, moveY, 0.8f, i);
@@ -2171,7 +2310,7 @@ void edDrawCanvas() {
     // Course bounds: dim the outside and mark the resizable right and top edges.
     int boundsW = h.width, boundsH = h.height;
     if (makerEd.drag == DRAG_BOUNDS)
-        edBoundsDragSize(edWorldX(makerEd.mouseX), edWorldY(makerEd.mouseY), &boundsW, &boundsH);
+        edBoundsDragSize(dragPoint.x, dragPoint.y, &boundsW, &boundsH);
     float W = (float)boundsW, H = (float)boundsH, big = 100000;
     mkRect(-big, -big, big * 2, big, 0x00000070);
     mkRect(-big, H, big * 2, big, 0x00000070);
@@ -2188,7 +2327,8 @@ void edDrawCanvas() {
     if (makerEd.showCollision)
         edDrawCollision();
     // Hover, selection and brush feedback.
-    float wx = edWorldX(makerEd.mouseX), wy = edWorldY(makerEd.mouseY);
+    float wx = makerEd.drag == DRAG_NONE ? edWorldX(makerEd.mouseX) : dragPoint.x,
+          wy = makerEd.drag == DRAG_NONE ? edWorldY(makerEd.mouseY) : dragPoint.y;
     bool canvas = edInCanvas(makerEd.mouseX, makerEd.mouseY) && !makerEd.settings &&
                   !makerEd.picker && !makerEd.help;
     for (int i = 0; i < level.objectCount; i++) {
@@ -2215,16 +2355,11 @@ void edDrawCanvas() {
         const MakerObject &o = resizing ? preview : level.objects[makerEd.propObject];
         const MakerObjectDef *d = makerDefFor(o.klass);
         if (d && (d->flags & (OBJ_RESIZE_X | OBJ_RESIZE_Y))) {
-            Rect r = edObjectRect(o);
+            MakerResizeGrip grips[8];
+            int count = edObjectResizeGrips(edObjectRect(o), d->flags, grips);
             float s = 4 / makerEd.zoom;
-            if (d->flags & OBJ_RESIZE_X) {
-                mkRect(r.r - s, (r.b + r.t) * 0.5f - s, s * 2, s * 2, 0xffffffff);
-                mkRect(r.l - s, (r.b + r.t) * 0.5f - s, s * 2, s * 2, 0xffffffff);
-            }
-            if (d->flags & OBJ_RESIZE_Y) {
-                mkRect((r.l + r.r) * 0.5f - s, r.t - s, s * 2, s * 2, 0xffffffff);
-                mkRect((r.l + r.r) * 0.5f - s, r.b - s, s * 2, s * 2, 0xffffffff);
-            }
+            for (int i = 0; i < count; i++)
+                mkRect(grips[i].point.x - s, grips[i].point.y - s, s * 2, s * 2, 0xffffffff);
         }
     }
     if (makerEd.drag == DRAG_RECT && !makerEd.brush.object && makerEd.brush.stretch) {
@@ -2703,9 +2838,20 @@ void edStatus() {
     mkDrawButton(*b, makerEd.mouseX, makerEd.mouseY, buttonSize);
 }
 
+void edFormatPropertyNumber(char *value, float number, int minDecimals = 0) {
+    mkFormat(value, number, 3);
+    int length = lstrlenA(value), decimals = 3;
+    while (decimals > minDecimals && value[length - 1] == '0') {
+        value[--length] = 0;
+        decimals--;
+    }
+    if (!decimals)
+        value[length - 1] = 0;
+}
+
 // A value between the game's round arrows, on a black capsule like the pause captions.
 void edStepper(float l, float r, float y, float h, int decId, int decArg, int incId, int incArg,
-               const char *value, u32 color) {
+               const char *value, u32 color, int input = -1) {
     MakerButtons &bt = makerEd.buttons;
     MakerButton *dec = bt.add(mkBox(l, y, h, h), decId, 0, decArg);
     mkDrawArrow(*dec, true, makerEd.mouseX, makerEd.mouseY);
@@ -2713,6 +2859,19 @@ void edStepper(float l, float r, float y, float h, int decId, int decArg, int in
     mkDrawArrow(*inc, false, makerEd.mouseX, makerEd.mouseY);
     Rect pill = {l + h + 2, y + 1, r - h - 2, y + h - 1};
     mkPill(pill);
+    char editing[36];
+    if (input >= 0) {
+        bt.add(pill, CMD_PROP_INPUT, 0, input);
+        if (makerEd.paramEditing && input == makerEd.paramInput) {
+            mkFrame(pill.l, pill.b, pill.r - pill.l, pill.t - pill.b,
+                    makerEd.paramInvalid ? 0xff5544ff : 0xffffffff, 1);
+            lstrcpyA(editing, makerEd.paramText);
+            if (!makerEd.paramSelectAll && ((int)(makerEd.age * 2) & 1))
+                lstrcatA(editing, "_");
+            value = editing;
+            color = makerEd.paramInvalid ? 0xff7777ff : 0xffffffff;
+        }
+    }
     char shown[48];
     float size = clamp(h * 0.6f, 6.5f, 8);
     mkFitText(shown, sizeof(shown), value, pill.r - pill.l - 8, size, true);
@@ -2720,14 +2879,20 @@ void edStepper(float l, float r, float y, float h, int decId, int decArg, int in
 }
 
 void edPropertyPanel() {
+    if (makerEd.propPageObject != makerEd.propObject) {
+        makerEd.propPageObject = makerEd.propObject;
+        makerEd.propPage = 0;
+        makerEd.paramEditing = false;
+    }
     MakerLevel &l = makerEd.level;
     if (makerEd.propObject < 0 || makerEd.propObject >= l.objectCount) {
         makerEd.propObject = -1;
         return;
     }
     MakerButtons &bt = makerEd.buttons;
+    Vec dragPoint = edDragPoint(makerEd.mouseX, makerEd.mouseY);
     MakerObject o = makerEd.drag == DRAG_RESIZE
-                        ? edResizeDragObject(edWorldX(makerEd.mouseX), edWorldY(makerEd.mouseY))
+                        ? edResizeDragObject(dragPoint.x, dragPoint.y)
                         : l.objects[makerEd.propObject];
     const MakerObjectDef *d = makerDefFor(o.klass);
     if (!d) {
@@ -2753,8 +2918,10 @@ void edPropertyPanel() {
           labelW = stepL - x - 12;
     int rows = (d->flags & OBJ_RESIZE_X ? 1 : 0) + (d->flags & OBJ_RESIZE_Y ? 1 : 0) +
                (d->flags & OBJ_ROTATE ? 1 : 0);
+    int paramRows = 0;
     for (int i = 0; i < d->paramCount; i++)
-        rows += makerParamUsable(*d, i);
+        paramRows += makerParamUsable(*d, i);
+    rows += paramRows;
     float rowH = rows ? clamp((y - (bottom + 28)) / rows, 14, 18) : 18;
     char value[48], label[40];
     if (d->flags & (OBJ_RESIZE_X | OBJ_RESIZE_Y)) {
@@ -2766,7 +2933,7 @@ void edPropertyPanel() {
             mkText(x + 8, y, axis ? "Height" : "Width", size, 0xffffffff);
             wsprintfA(value, "%d", makerRound((axis ? o.h : o.w) / (axis ? ch : cw)));
             edStepper(stepL, stepR, y - 3, arrow, CMD_PROP_SIZE, axis * 2, CMD_PROP_SIZE,
-                      axis * 2 + 1, value, 0xffffffff);
+                      axis * 2 + 1, value, 0xffffffff, MAKER_MAX_PARAMS + axis);
             y -= rowH;
         }
     }
@@ -2782,14 +2949,23 @@ void edPropertyPanel() {
         y -= rowH;
     }
     float deleteBottom = bottom + edPanelPadding() + 3;
-    for (int i = 0; i < d->paramCount && y > deleteBottom + 23; i++) {
+    int rowsPerPage = (int)maxf(1, 1 + makerFloor((y - deleteBottom - 24) / rowH));
+    int lastPage = paramRows ? (paramRows - 1) / rowsPerPage : 0;
+    makerEd.propPage = (int)clamp((float)makerEd.propPage, 0, (float)lastPage);
+    int skip = makerEd.propPage * rowsPerPage, shown = 0;
+    for (int i = 0; i < d->paramCount && shown < rowsPerPage && y > deleteBottom + 23; i++) {
         if (!makerParamUsable(*d, i))
             continue;
+        if (skip > 0) {
+            skip--;
+            continue;
+        }
+        shown++;
         const MakerParamDef &p = d->params[i];
         float v = makerParam(o, *d, i);
         if (p.kind == PARAM_NUMBER) {
             int decimals = p.step >= 1 ? 0 : p.step >= 0.1f ? 1 : 2;
-            mkFormat(value, v, decimals);
+            edFormatPropertyNumber(value, v, decimals);
             if (p.write == WRITE_CAP && v <= 0)
                 lstrcpyA(value, "none");
             else if (p.unit) {
@@ -2802,10 +2978,21 @@ void edPropertyPanel() {
         mkFitText(label, sizeof(label), p.label, labelW, size, false);
         // Values still at their default are dimmed.
         mkText(x + 8, y, label, size, (o.setMask & (1u << i)) ? 0xffffffff : 0xa8b4c0ff);
-        edStepper(stepL, stepR, y - 3, arrow, CMD_PROP_DEC, i, CMD_PROP_INC, i, value, 0xffee33ff);
+        edStepper(stepL, stepR, y - 3, arrow, CMD_PROP_DEC, i, CMD_PROP_INC, i, value, 0xffee33ff,
+                  p.kind == PARAM_NUMBER ? i : -1);
         y -= rowH;
     }
-    MakerButton *del = bt.add(mkBox(x + 8, deleteBottom, w - 20, 17), CMD_PROP_DELETE, "Delete");
+    float inset = lastPage ? 29 : 8;
+    if (lastPage) {
+        MakerButton *prev = bt.add(mkBox(x + 7, deleteBottom, 17, 17), CMD_PROP_PAGE, 0, -1,
+                                   false, makerEd.propPage == 0);
+        MakerButton *next = bt.add(mkBox(x + w - 29, deleteBottom, 17, 17), CMD_PROP_PAGE, 0, 1,
+                                   false, makerEd.propPage == lastPage);
+        mkDrawArrow(*prev, true, makerEd.mouseX, makerEd.mouseY);
+        mkDrawArrow(*next, false, makerEd.mouseX, makerEd.mouseY);
+    }
+    MakerButton *del = bt.add(mkBox(x + inset, deleteBottom, w - inset * 2 - 4, 17),
+                              CMD_PROP_DELETE, "Delete");
     mkDrawButton(*del, makerEd.mouseX, makerEd.mouseY, size, 0xc80f0fff);
 }
 
@@ -3158,14 +3345,29 @@ void edRender() {
 // ---------------------------------------------------------------------------------------------
 // Commands and input.
 
+void edStopCamera() {
+    makerEd.camVelocityX = makerEd.camVelocityY = 0;
+}
+
 void edClampCamera() {
     float vw = viewW / makerEd.zoom, vh = (edCanvasTop() - edCanvasBottom()) / makerEd.zoom;
     const MakerHeader &h = makerEd.level.head;
-    makerEd.camX = clamp(makerEd.camX, -vw * 0.5f - 64, h.width - vw * 0.5f + 64);
-    makerEd.camY = clamp(makerEd.camY, -vh * 0.5f - 64, h.height - vh * 0.5f + 64);
+    // The current course size must not pin the camera while dragging its border outward.
+    bool resizing = makerEd.drag == DRAG_BOUNDS;
+    float width = resizing && (makerEd.boundsEdge & 1) ? MAKER_MAX_W : h.width;
+    float height = resizing && (makerEd.boundsEdge & 2) ? MAKER_MAX_H : h.height;
+    float x = clamp(makerEd.camX, -vw * 0.5f - 64, width - vw * 0.5f + 64);
+    float y = clamp(makerEd.camY, -vh * 0.5f - 64, height - vh * 0.5f + 64);
+    if (x != makerEd.camX)
+        makerEd.camVelocityX = 0;
+    if (y != makerEd.camY)
+        makerEd.camVelocityY = 0;
+    makerEd.camX = x;
+    makerEd.camY = y;
 }
 
 void edZoomAt(float sx, float sy, int direction) {
+    edStopCamera();
     int at = 6;
     for (int i = 0; i < makerZoomCount; i++)
         if (makerZoomSteps[i] == makerEd.zoom)
@@ -3176,9 +3378,16 @@ void edZoomAt(float sx, float sy, int direction) {
     makerEd.camX = wx - sx / makerEd.zoom;
     makerEd.camY = wy - (sy - edCanvasBottom()) / makerEd.zoom;
     edClampCamera();
+    if (makerEd.drag == DRAG_PAN) {
+        makerEd.dragCamX = makerEd.camX;
+        makerEd.dragCamY = makerEd.camY;
+        makerEd.dragMouseX = makerEd.mouseX;
+        makerEd.dragMouseY = makerEd.mouseY;
+    }
 }
 
 void edFitCourse() {
+    edStopCamera();
     const MakerHeader &h = makerEd.level.head;
     // Leave a margin so the course edges and their resize grips stay clickable.
     float vw = viewW, vh = edCanvasTop() - edCanvasBottom();
@@ -3212,10 +3421,125 @@ void edAdjustParam(int index, int direction) {
     }
     o.param[index] = v;
     o.setMask |= 1u << index;
+    const int previousCost = makerObjectEntities(l.objects[makerEd.propObject], *d);
+    const int cost = makerObjectEntities(o, *d);
+    if (cost > previousCost && edEntityCost() + cost - previousCost > MAX_ENTITIES - 160) {
+        mkToast("Course object limit reached", 0xff8055ff);
+        return;
+    }
     edBeginGroup();
     edSetObject(makerEd.propObject, o);
     makerEd.entityCost = edEntityCost();
     sound("switch", 1 + direction * 0.1f, 0.35f);
+}
+
+float edPropertyCell(const MakerObjectDef &d, int axis) {
+    if (d.flags & OBJ_FREE)
+        return maxf(16, (float)makerEd.grid);
+    float cell = (float)(axis ? d.cellH : d.cellW);
+    return cell > 0 ? cell : 16;
+}
+
+void edSetPropertySize(MakerObject &o, int axis, float size) {
+    if (axis) {
+        o.y += (size - o.h) * .5f;
+        o.h = size;
+    } else {
+        o.x += (size - o.w) * .5f;
+        o.w = size;
+    }
+}
+
+void edBeginPropertyInput(int input) {
+    MakerLevel &l = makerEd.level;
+    if (makerEd.propObject < 0 || makerEd.propObject >= l.objectCount)
+        return;
+    const MakerObject &o = l.objects[makerEd.propObject];
+    const MakerObjectDef *d = makerDefFor(o.klass);
+    if (!d)
+        return;
+    if (input >= MAKER_MAX_PARAMS) {
+        int axis = input - MAKER_MAX_PARAMS;
+        if (axis > 1 || !(d->flags & (axis ? OBJ_RESIZE_Y : OBJ_RESIZE_X)))
+            return;
+        mkFormat(makerEd.paramText,
+                 (float)makerRound((axis ? o.h : o.w) / edPropertyCell(*d, axis)), 0);
+    } else {
+        if (!makerParamUsable(*d, input) || d->params[input].kind != PARAM_NUMBER)
+            return;
+        edFormatPropertyNumber(makerEd.paramText, makerParam(o, *d, input));
+    }
+    makerEd.paramInput = input;
+    makerEd.paramEditing = makerEd.paramSelectAll = true;
+    makerEd.paramInvalid = false;
+}
+
+bool edReadPropertyNumber(const char *text, double *number) {
+    bool negative = *text == '-';
+    if (negative || *text == '+')
+        text++;
+    double value = 0, fraction = .1;
+    bool dot = false, digits = false;
+    int decimals = 0;
+    for (; *text; text++) {
+        if (*text == '.' && !dot) {
+            dot = true;
+            continue;
+        }
+        if (*text < '0' || *text > '9')
+            return false;
+        digits = true;
+        if (dot) {
+            if (++decimals > 3)
+                return false;
+            value += (*text - '0') * fraction;
+            fraction *= .1;
+        } else
+            value = value * 10 + (*text - '0');
+    }
+    *number = negative ? -value : value;
+    return digits;
+}
+
+bool edCommitPropertyInput(double value) {
+    MakerLevel &l = makerEd.level;
+    if (makerEd.propObject < 0 || makerEd.propObject >= l.objectCount)
+        return false;
+    const MakerObject &before = l.objects[makerEd.propObject];
+    const MakerObjectDef *d = makerDefFor(before.klass);
+    if (!d)
+        return false;
+    MakerObject o = before;
+    int input = makerEd.paramInput;
+    if (input >= MAKER_MAX_PARAMS) {
+        int axis = input - MAKER_MAX_PARAMS;
+        const float cell = edPropertyCell(*d, axis);
+        if (value < 1 || value > 4096 / cell || (int)value != value)
+            return false;
+        if (makerRound((axis ? o.h : o.w) / cell) == (int)value)
+            return true;
+        edSetPropertySize(o, axis, (float)value * cell);
+    } else {
+        const MakerParamDef &p = d->params[input];
+        bool whole = p.write == WRITE_HITS ||
+                     (p.key && (eq(p.key, "maker-hits") || eq(p.key, "NumLinks") ||
+                                eq(p.key, "bulletPoolSize")));
+        if ((float)value < p.min || (float)value > p.max || (whole && (int)value != value))
+            return false;
+        if (makerParam(o, *d, input) == (float)value)
+            return true;
+        o.param[input] = (float)value;
+        o.setMask |= 1u << input;
+        if (makerParam(o, *d, input) != (float)value)
+            return false;
+    }
+    const int cost = edEntityCost() - makerObjectEntities(before, *d) + makerObjectEntities(o, *d);
+    if (cost > MAX_ENTITIES - 160 && cost > makerEd.entityCost)
+        return false;
+    edBeginGroup();
+    edSetObject(makerEd.propObject, o);
+    makerEd.entityCost = cost;
+    return true;
 }
 
 void edResizeProp(int which) {
@@ -3226,16 +3550,9 @@ void edResizeProp(int which) {
     const MakerObjectDef *d = makerDefFor(o.klass);
     if (!d)
         return;
-    float cw = d->cellW > 0 ? d->cellW : 16, ch = d->cellH > 0 ? d->cellH : 16;
-    if (d->flags & OBJ_FREE)
-        cw = ch = (float)maxf(16, (float)makerEd.grid);
-    float l0 = o.x - o.w * 0.5f, b0 = o.y - o.h * 0.5f;
-    if (which / 2 == 0)
-        o.w = clamp(o.w + (which % 2 ? cw : -cw), cw, 4096);
-    else
-        o.h = clamp(o.h + (which % 2 ? ch : -ch), ch, 4096);
-    o.x = l0 + o.w * 0.5f;
-    o.y = b0 + o.h * 0.5f;
+    int axis = which / 2;
+    float cell = edPropertyCell(*d, axis);
+    edSetPropertySize(o, axis, clamp((axis ? o.h : o.w) + (which % 2 ? cell : -cell), cell, 4096));
     edBeginGroup();
     edSetObject(makerEd.propObject, o);
     makerEd.entityCost = edEntityCost();
@@ -3420,6 +3737,9 @@ void edCommand(int id, int arg) {
     case CMD_PROP_SIZE:
         edResizeProp(arg);
         break;
+    case CMD_PROP_INPUT:
+        edBeginPropertyInput(arg);
+        return;
     case CMD_PROP_ROTATE:
         if (makerEd.propObject >= 0) {
             MakerObject o = makerEd.level.objects[makerEd.propObject];
@@ -3439,8 +3759,12 @@ void edCommand(int id, int arg) {
             makerEd.entityCost = edEntityCost();
         }
         break;
+    case CMD_PROP_PAGE:
+        makerEd.propPage += arg;
+        break;
     case CMD_PROP_CLOSE:
         makerEd.propObject = -1;
+        makerEd.propPage = 0;
         edClearSelection();
         break;
     case CMD_SET_NAME:
@@ -3466,22 +3790,19 @@ int edResizeHandle(float sx, float sy) {
     const MakerObjectDef *d = makerDefFor(o.klass);
     if (!d || !(d->flags & (OBJ_RESIZE_X | OBJ_RESIZE_Y)))
         return 0;
-    Rect r = edObjectRect(o);
-    float tolerance = 6;
-    float cx = edScreenX((r.l + r.r) * 0.5f), cy = edScreenY((r.b + r.t) * 0.5f);
-    if ((d->flags & OBJ_RESIZE_X) && absf(sy - cy) < tolerance) {
-        if (absf(sx - edScreenX(r.r)) < tolerance)
-            return 1;
-        if (absf(sx - edScreenX(r.l)) < tolerance)
-            return 2;
+    MakerResizeGrip grips[8];
+    int count = edObjectResizeGrips(edObjectRect(o), d->flags, grips);
+    float nearest = 73;
+    int edges = 0;
+    for (int i = 0; i < count; i++) {
+        float dx = sx - edScreenX(grips[i].point.x), dy = sy - edScreenY(grips[i].point.y);
+        float distance = dx * dx + dy * dy;
+        if (absf(dx) < 6 && absf(dy) < 6 && distance < nearest) {
+            nearest = distance;
+            edges = grips[i].edges;
+        }
     }
-    if ((d->flags & OBJ_RESIZE_Y) && absf(sx - cx) < tolerance) {
-        if (absf(sy - edScreenY(r.t)) < tolerance)
-            return 3;
-        if (absf(sy - edScreenY(r.b)) < tolerance)
-            return 4;
-    }
-    return 0;
+    return edges;
 }
 
 int edBoundsHandle(float sx, float sy) {
@@ -3498,18 +3819,13 @@ int edBoundsHandle(float sx, float sy) {
 void edMouseMove(float x, float y) {
     makerEd.mouseX = x;
     makerEd.mouseY = y;
-    float wx = edWorldX(x), wy = edWorldY(y);
+    Vec p = edDragPoint(x, y);
     switch (makerEd.drag) {
-    case DRAG_PAN:
-        makerEd.camX = makerEd.dragCamX - (x - makerEd.dragMouseX) / makerEd.zoom;
-        makerEd.camY = makerEd.dragCamY - (y - makerEd.dragMouseY) / makerEd.zoom;
-        edClampCamera();
-        break;
     case DRAG_PAINT:
-        edPaintStroke(wx, wy);
+        edPaintStroke(p.x, p.y);
         break;
     case DRAG_ERASE:
-        edEraseStroke(wx, wy, makerEd.dragButton == 1 || mkKeyDown(VK_SHIFT));
+        edEraseStroke(p.x, p.y, makerEd.dragButton == 1 || mkKeyDown(VK_SHIFT));
         break;
     default:
         break;
@@ -3524,10 +3840,13 @@ void edMouseDown(float x, float y, int button) {
     makerEd.mouseY = y;
     if (makerEd.loading || !makerCatalogReady)
         return;
+    if (makerEd.drag == DRAG_NONE)
+        edStopCamera();
     if (makerEd.help) {
         makerEd.help = false;
         return;
     }
+    makerEd.paramEditing = false;
     if (button == 0) {
         MakerButton *b = makerEd.buttons.hit(x, y);
         if (b) {
@@ -3574,15 +3893,27 @@ void edMouseDown(float x, float y, int button) {
          ctrl = mkKeyDown(VK_CONTROL);
     int object = edGrabAt(wx, wy);
     if (doubleClick && !shift && !ctrl && makerEd.tool != TOOL_ERASE) {
-        // Select also opens an area from its interior; the pen keeps painting there.
         int target = object >= 0 || !select ? object : edObjectAt(wx, wy, true);
+        // A real object or a resize grip wins over layered bricks. Otherwise the visible top brick
+        // is the target even when a different layer is active.
+        if (select && (target < 0 || edIsArea(makerEd.level.objects[target])) &&
+            !edStartAt(wx, wy) && !edResizeHandle(x, y)) {
+            int tile = edTopTileAt(wx, wy);
+            if (tile >= 0 && makerEd.level.tiles[tile].layer != makerEd.layer) {
+                edCommand(CMD_LAYER, makerEd.level.tiles[tile].layer);
+                makerEd.tileSel[tile] = 1;
+                makerEd.selTiles = 1;
+                return;
+            }
+        }
         if (target >= 0) {
             edSelectSingleObject(target);
             return;
         }
     }
+    int handle = makerEd.tool != TOOL_ERASE && (select || (!shift && !ctrl)) ? edResizeHandle(x, y) : 0;
     int edge = makerEd.tool != TOOL_ERASE ? edBoundsHandle(x, y) : 0;
-    if (edge && object < 0) {
+    if (edge && object < 0 && !handle) {
         makerEd.boundsEdge = edge;
         makerEd.drag = DRAG_BOUNDS;
         return;
@@ -3598,8 +3929,7 @@ void edMouseDown(float x, float y, int button) {
         edEraseStroke(wx, wy, shift);
         return;
     }
-    int handle = edResizeHandle(x, y);
-    if (handle && (select || (!shift && !ctrl))) {
+    if (handle) {
         makerEd.resizeEdge = handle;
         makerEd.drag = DRAG_RESIZE;
         return;
@@ -3666,8 +3996,20 @@ void edMouseUp(float x, float y, int button) {
     int drag = makerEd.drag;
     if (drag == DRAG_NONE || button != makerEd.dragButton)
         return;
+    if (drag == DRAG_PAN) {
+        // A final mouse packet can arrive between camera ticks. Include its pending motion.
+        float limit = 1800 / makerEd.zoom;
+        float dx = makerEd.dragCamX - (x - makerEd.dragMouseX) / makerEd.zoom - makerEd.camX;
+        float dy = makerEd.dragCamY - (y - makerEd.dragMouseY) / makerEd.zoom - makerEd.camY;
+        makerEd.camVelocityX = clamp(dx * 19, -limit, limit);
+        makerEd.camVelocityY = clamp(dy * 19, -limit, limit);
+    }
+    Vec p = edDragPoint(x, y);
+    if ((drag == DRAG_PAINT || drag == DRAG_ERASE) &&
+        (p.x != makerEd.lastPaintX || p.y != makerEd.lastPaintY))
+        edMouseMove(x, y);
     makerEd.drag = DRAG_NONE;
-    float wx = edWorldX(x), wy = edWorldY(y);
+    float wx = p.x, wy = p.y;
     MakerLevel &l = makerEd.level;
     switch (drag) {
     case DRAG_ERASE_RECT:
@@ -3733,6 +4075,7 @@ void edMouseUp(float x, float y, int button) {
         edBoundsDragSize(wx, wy, &w, &ht);
         edBeginGroup();
         edSetSize(w, ht);
+        edClampCamera();
         break;
     }
     default:
@@ -3762,6 +4105,13 @@ bool edWheelPanel(float x, float y, int direction) {
         edCycleSetting(id, direction);
         return true;
     }
+    if (id == CMD_PROP_INPUT) {
+        if (arg >= MAKER_MAX_PARAMS)
+            edResizeProp((arg - MAKER_MAX_PARAMS) * 2 + (direction > 0 ? 1 : 0));
+        else
+            edAdjustParam(arg, direction);
+        return true;
+    }
     if (id == CMD_PROP_DEC || id == CMD_PROP_INC) {
         edAdjustParam(arg, direction);
         return true;
@@ -3774,6 +4124,8 @@ bool edWheelPanel(float x, float y, int direction) {
 }
 
 void edWheel(int delta) {
+    if (makerEd.paramEditing)
+        return;
     float x = makerEd.mouseX, y = makerEd.mouseY;
     int direction = delta > 0 ? 1 : -1;
     if (makerEd.picker) {
@@ -3789,6 +4141,9 @@ void edWheel(int delta) {
         return;
     }
     if (mkKeyDown(VK_SHIFT)) {
+        if (makerEd.drag == DRAG_PAN)
+            return;
+        edStopCamera();
         makerEd.camX -= direction * 160 / makerEd.zoom;
         edClampCamera();
         return;
@@ -3838,6 +4193,25 @@ bool edKey(int key) {
         makerEd.help = false;
         return true;
     }
+    if (makerEd.paramEditing) {
+        if (key == VK_RETURN) {
+            double value;
+            if (edReadPropertyNumber(makerEd.paramText, &value) && edCommitPropertyInput(value))
+                makerEd.paramEditing = false;
+            else {
+                makerEd.paramInvalid = true;
+                mkToast("Invalid value. Check the range, precision and course limits.", 0xff8055ff);
+            }
+        } else if (key == VK_ESCAPE || key == VK_TAB)
+            makerEd.paramEditing = false;
+        else if (ctrl && key == 'A')
+            makerEd.paramSelectAll = true;
+        else if (key == VK_DELETE && makerEd.paramSelectAll) {
+            makerEd.paramText[0] = 0;
+            makerEd.paramSelectAll = false;
+        }
+        return true;
+    }
     if (makerEd.nameEditing) {
         if (key == VK_RETURN || key == VK_ESCAPE || key == VK_TAB)
             makerEd.nameEditing = false;
@@ -3850,6 +4224,8 @@ bool edKey(int key) {
         }
         if (makerEd.drag != DRAG_NONE) {
             makerEd.drag = DRAG_NONE;
+            edStopCamera();
+            edClampCamera();
             return true;
         }
         if (makerEd.selTiles || makerEd.selObjects || makerEd.propObject >= 0) {
@@ -4013,6 +4389,23 @@ bool edKey(int key) {
 }
 
 void edChar(int ch) {
+    if (makerEd.paramEditing) {
+        if (ch != 8 && ch < 32)
+            return;
+        char *text = makerEd.paramText;
+        int length = makerEd.paramSelectAll ? 0 : lstrlenA(text);
+        makerEd.paramSelectAll = false;
+        if (ch == 8) {
+            text[length > 0 ? length - 1 : 0] = 0;
+        } else if (length < (int)sizeof(makerEd.paramText) - 1) {
+            text[length] = ch < 127 ? (char)ch : '?';
+            text[length + 1] = 0;
+        } else {
+            text[length - 1] = '?';
+        }
+        makerEd.paramInvalid = false;
+        return;
+    }
     if (!makerEd.nameEditing)
         return;
     MakerHeader &h = makerEd.level.head;
@@ -4035,6 +4428,58 @@ void edRefreshBackground() {
     makerEd.backgroundDirty = false;
 }
 
+extern "C" float bqExp(float x);
+
+float edEdgeScroll(float position, float low, float high) {
+    float band = minf(44, (high - low) * .25f);
+    if (band <= 0)
+        return 0;
+    float lowEdge = clamp((low + band - position) / band, 0, 1);
+    float highEdge = clamp((position - high + band) / band, 0, 1);
+    return highEdge * highEdge - lowEdge * lowEdge;
+}
+
+void edTickCamera(float dt) {
+    if (dt <= 0)
+        return;
+    float oldX = makerEd.camX, oldY = makerEd.camY;
+    if (makerEd.drag == DRAG_PAN) {
+        float response = 1 - bqExp(-19 * dt);
+        float x = makerEd.dragCamX - (makerEd.mouseX - makerEd.dragMouseX) / makerEd.zoom;
+        float y = makerEd.dragCamY - (makerEd.mouseY - makerEd.dragMouseY) / makerEd.zoom;
+        makerEd.camX += (x - oldX) * response;
+        makerEd.camY += (y - oldY) * response;
+    } else {
+        int keyX = (int)keys[VK_RIGHT] - (int)keys[VK_LEFT];
+        int keyY = (int)keys[VK_UP] - (int)keys[VK_DOWN];
+        float targetX = 0, targetY = 0;
+        if (makerEd.drag != DRAG_NONE) {
+            float speed = 720 / makerEd.zoom;
+            targetX = speed * edEdgeScroll(makerEd.mouseX, 0, edCanvasRight());
+            targetY = speed * edEdgeScroll(makerEd.mouseY, edCanvasBottom(), edCanvasTop());
+        }
+        // Ease toward the edge-scroll speed, then coast when the cursor or drag is released.
+        float rate = targetX != 0 || targetY != 0 ? 13.0f : 9.0f;
+        float decay = bqExp(-rate * dt);
+        float travel = (1 - decay) / rate;
+        makerEd.camX += targetX * dt + (makerEd.camVelocityX - targetX) * travel;
+        makerEd.camY += targetY * dt + (makerEd.camVelocityY - targetY) * travel;
+        makerEd.camVelocityX = targetX + (makerEd.camVelocityX - targetX) * decay;
+        makerEd.camVelocityY = targetY + (makerEd.camVelocityY - targetY) * decay;
+        if (targetX == 0 && absf(makerEd.camVelocityX * makerEd.zoom) < 1)
+            makerEd.camVelocityX = 0;
+        if (targetY == 0 && absf(makerEd.camVelocityY * makerEd.zoom) < 1)
+            makerEd.camVelocityY = 0;
+        float step = 520 / makerEd.zoom * dt * (mkKeyDown(VK_SHIFT) ? 3 : 1);
+        makerEd.camX += keyX * step;
+        makerEd.camY += keyY * step;
+    }
+    edClampCamera();
+    if ((makerEd.camX != oldX || makerEd.camY != oldY) &&
+        (makerEd.drag == DRAG_PAINT || makerEd.drag == DRAG_ERASE))
+        edMouseMove(makerEd.mouseX, makerEd.mouseY);
+}
+
 void edTick(float dt) {
     makerEd.age += dt;
     makerEd.hoverTime += dt;
@@ -4045,8 +4490,7 @@ void edTick(float dt) {
     if (makerEd.loading) {
         makerBuildCatalog();
         makerEd.loading = false;
-        if (!makerEd.brush.object && makerEd.brush.tile.r <= 0 && makerCategoryCount[PIECE_BLOCK])
-            edPieceBrush(makerCategoryList[PIECE_BLOCK][0]);
+        edEnsureBrush();
         makerEd.entityCost = edEntityCost();
         if (makerEd.backgroundDirty)
             edRefreshBackground();
@@ -4056,31 +4500,11 @@ void edTick(float dt) {
     if (makerEd.backgroundDirty)
         edRefreshBackground();
     makerEd.weatherAge += dt;
-    if (makerEd.nameEditing || makerEd.settings || makerEd.picker)
+    if (makerEd.paramEditing || makerEd.nameEditing || makerEd.settings || makerEd.picker || makerEd.help) {
+        edStopCamera();
         return;
-    float speed = 520 / makerEd.zoom * dt * (mkKeyDown(VK_SHIFT) ? 3 : 1);
-    bool moved = false;
-    if (keys[VK_LEFT]) {
-        makerEd.camX -= speed;
-        moved = true;
     }
-    if (keys[VK_RIGHT]) {
-        makerEd.camX += speed;
-        moved = true;
-    }
-    if (keys[VK_UP]) {
-        makerEd.camY += speed;
-        moved = true;
-    }
-    if (keys[VK_DOWN]) {
-        makerEd.camY -= speed;
-        moved = true;
-    }
-    if (moved) {
-        edClampCamera();
-        if (makerEd.drag == DRAG_PAINT || makerEd.drag == DRAG_ERASE)
-            edMouseMove(makerEd.mouseX, makerEd.mouseY);
-    }
+    edTickCamera(dt);
 }
 
 void edSaveCourse() {
@@ -4111,8 +4535,13 @@ bool edOpen(int slot, bool fresh, int theme) {
     bool loaded = !fresh && makerLoadLevel(slot, makerEd.level);
     if (!fresh && !loaded)
         return false;
-    if (!loaded)
+    if (!loaded) {
         makerNewCourse(makerEd.level, theme);
+        makerEd.brush = {};
+        makerEd.tab = TAB_BLOCKS;
+        makerEd.tool = TOOL_PEN;
+        makerEd.layer = MAKER_MAIN;
+    }
     makerEd.world = makerEd.level.head.theme;
     makerEd.scroll = makerEd.pickerScroll = 0;
     makerEd.slot = slot;
@@ -4120,9 +4549,12 @@ bool edOpen(int slot, bool fresh, int theme) {
     makerEd.dirty = !loaded;
     makerEd.edited = false;
     makerEd.opCount = makerEd.opTop = 0;
-    makerEd.propObject = -1;
+    makerEd.propObject = makerEd.propPageObject = -1;
+    makerEd.propPage = 0;
     makerEd.drag = DRAG_NONE;
+    edStopCamera();
     makerEd.picker = makerEd.settings = makerEd.help = makerEd.nameEditing = false;
+    makerEd.paramEditing = false;
     makerEd.collisionDirty = makerEd.backgroundDirty = true;
     makerEd.waterDirty = true;
     edClearSelection();
@@ -4131,8 +4563,7 @@ bool edOpen(int slot, bool fresh, int theme) {
     makerEd.camY = makerEd.level.head.startY - 90;
     edClampCamera();
     if (makerCatalogReady) {
-        if (!makerEd.brush.object && makerEd.brush.tile.r <= 0 && makerCategoryCount[PIECE_BLOCK])
-            edPieceBrush(makerCategoryList[PIECE_BLOCK][0]);
+        edEnsureBrush();
         makerEd.entityCost = edEntityCost();
     }
     return true;
