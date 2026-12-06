@@ -131,13 +131,13 @@ struct EndingSceneRuntime {
 
 EndingSceneRuntime endingScene;
 float endingCreditsFade;
-bool playerWalkMode, playerWalkMoving;
+bool playerWalkMode, playerWalkMoving, playerIsMaria;
 float playerWalkAge, playerWalkIdleAge;
 
 void resetEndingScene() {
     memset(&endingScene, 0, sizeof(endingScene));
     endingCreditsFade = 0;
-    playerWalkMode = playerWalkMoving = false;
+    playerWalkMode = playerWalkMoving = playerIsMaria = false;
     playerWalkAge = playerWalkIdleAge = 0;
 }
 
@@ -282,6 +282,7 @@ struct ShotSavedContacts {
     int first;
 };
 
+const Entity *projectileOwner(const Bullet &b);
 void captureShotContacts(ShotSavedContacts *out, ShotSavedContacts *extra = 0);
 void restoreShotContacts(const ShotSavedContacts *saved, const ShotSavedContacts *extra = 0);
 void captureProjectileExtraIgnoresNative(ProjectileExtraIgnoresNative &saved);
@@ -1674,6 +1675,8 @@ void initializeEntity(Entity &e, Object &o, Rect r) {
         e.dynamic = !bp->flag("static-position", false) &&
                     (e.kind == BLOCK || e.kind == ENEMY || e.kind == DECOR);
     }
+    if (e.kind == CHECKPOINT && o.behavior("CheckpointBehaviour")->flag("maker-line"))
+        e.hit = e.local; // The hidden strip uses its full size without the lamp's insets.
     if (e.kind == PLAYER) {
         e.state.hp = 0;
         e.jumpPower = root(2 * absf(bp->num("gravity", -400)) * bp->num("jump-height", 74));
@@ -2014,6 +2017,8 @@ void buildEntities() {
     resetProjectileAnimationsNative();
     for (int i = 0; i < entityCount; i++) {
         Object &o = *entities[i].source;
+        if (entities[i].kind == POTION && makerPotionTarget(o) == POTION_MARIA)
+            actor(MAKER_CLASS_MARIA);
         const Props *shot = o.behavior("BulletSource");
         if (shot)
             actor(idnum(shot->get("bulletClass")));
@@ -2321,7 +2326,7 @@ u64 stageMusic() {
 }
 
 // Restore actors before rebuilding their bodies and contacts. Never reuse pointers from the previous world.
-void restoreCheckpoint() {
+void restoreCheckpoint(bool returningToCheckpoint = false) {
     if (!haveCheckpoint || checkpoint.stage != currentStage || !checkpointEntitiesCompatible())
         return;
     TouchLoadRuntimeNative *touchLoadRuntime = captureTouchLoadRuntimeNative();
@@ -2348,7 +2353,8 @@ void restoreCheckpoint() {
         Entity &e = entities[i];
         bool legacyHelper = i >= checkpoint.count ||
                             (checkpoint.version < 6 && (e.kind == HELPER || e.kind == PERCH));
-        e.state = legacyHelper ? initialState[i] : checkpoint.state[i];
+        bool resetSummon = returningToCheckpoint && (e.bossSpawn || e.makerSummonGroup);
+        e.state = legacyHelper || resetSummon ? initialState[i] : checkpoint.state[i];
         e.makerWizardVisual = {};
         if ((e.kind == SWITCH || e.breakable) && decodeMechanismEventAuxNative(e.state.aux) > 0)
             e.state.aux = 0;
@@ -2360,7 +2366,7 @@ void restoreCheckpoint() {
             e.state.x = initialState[i].x;
             e.state.y = initialState[i].y;
         }
-        MotionState &m = legacyHelper ? initialMotion[i] : checkpoint.motion[i];
+        MotionState &m = legacyHelper || resetSummon ? initialMotion[i] : checkpoint.motion[i];
         e.originX = m.valid ? m.originX : initialMotion[i].originX;
         e.originY = m.valid ? m.originY : initialMotion[i].originY;
         e.turnCooldown = m.valid ? m.turnCooldown : 0;
@@ -2469,6 +2475,20 @@ void restoreCheckpoint() {
         resetProjectileAnimationsNative();
         reconcileProjectileAnimationBindingsNative();
     }
+    if (returningToCheckpoint) {
+        wizardMotion.pendingCount = 0;
+        wizardMotion.prespawnAge = 0;
+        for (int i = 0; i < MAX_PROJECTILES; i++) {
+            Bullet &shot = bullets[i];
+            if (shot.life <= 0)
+                continue;
+            const Entity *owner = projectileOwner(shot);
+            if (owner && (owner->kind == BOSS || owner->kind == MAKER_WIZARD)) {
+                shot = {};
+                projectileAnimationsNative.binding[i] = -1;
+            }
+        }
+    }
     for (int i = 0; i < entityCount; i++)
         if (entities[i].walk) {
             Entity &e = entities[i];
@@ -2482,7 +2502,7 @@ void restoreCheckpoint() {
             }
         }
     retainWizardRetryRandom();
-    playerWalkMode = false;
+    playerWalkMode = playerIsMaria = false;
     int potionOrder = -1;
     for (int i = 0; i < entityCount; i++)
         if (entities[i].kind == POTION && entities[i].state.gone) {
@@ -2490,7 +2510,9 @@ void restoreCheckpoint() {
             int order = custom ? entities[i].state.active : 0;
             if (order > potionOrder) {
                 potionOrder = order;
-                playerWalkMode = !entities[i].source->props.flag("maker-potion-form");
+                MakerPotionForm form = makerPotionTarget(*entities[i].source);
+                playerWalkMode = form != POTION_BEAN;
+                playerIsMaria = form == POTION_MARIA;
             }
         }
     restorePhysics();

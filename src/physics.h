@@ -880,10 +880,11 @@ void applyEndingSequencePose() {
     cameraState.x = camX;
 }
 
-void beginPlayerWalkMode() {
+void beginPlayerWalkMode(bool maria = false) {
     if (playerIndex < 0)
         return;
     playerWalkMode = true;
+    playerIsMaria = maria;
     playerWalkMoving = false;
     playerWalkAge = playerWalkIdleAge = 0;
     State &s = entities[playerIndex].state;
@@ -905,7 +906,7 @@ void beginPlayerWalkMode() {
 void beginPlayerBeanMode() {
     if (playerIndex < 0)
         return;
-    playerWalkMode = playerWalkMoving = false;
+    playerWalkMode = playerWalkMoving = playerIsMaria = false;
     playerWalkAge = playerWalkIdleAge = 0;
     if (bodies[playerIndex])
         for (b2Fixture *f = bodies[playerIndex]->GetFixtureList(); f; f = f->GetNext())
@@ -957,10 +958,11 @@ void singleCollectablePostStepNative() {
                         order = (int)maxf((float)order, (float)entities[j].state.active);
                 e.state.active = order + 1;
             }
-            if (e.source->props.flag("maker-potion-form"))
+            MakerPotionForm target = makerPotionTarget(*e.source);
+            if (target == POTION_BEAN)
                 beginPlayerBeanMode();
             else
-                beginPlayerWalkMode();
+                beginPlayerWalkMode(target == POTION_MARIA);
             entityEffect(e, "UnbeanPotionBehaviour", "effect");
         }
     }
@@ -1033,7 +1035,7 @@ void tick(float dt, bool left, bool right) {
             if (action == RESPAWN_RESTART)
                 restartStage();
             else
-                restoreCheckpoint();
+                restoreCheckpoint(true);
             readyTimer = 0;
             respawnRestored(respawnTransition);
             if (paused)

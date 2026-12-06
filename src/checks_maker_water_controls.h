@@ -236,6 +236,33 @@ void makerControlChecks() {
         }
     check(snapped, "Switch placement and ghost share the 32px solid-core grid across four rows and columns");
 
+    int trampoline = (int)(makerDefFor(MAKER_CLASS_TRAMPOLINE) - makerObjectDefs);
+    edDefBrush(trampoline);
+    bool jellyGrid = makerEd.grid == 32;
+    for (int row = 0; row < 3; row++) {
+        const float x = 384, y = 112 + row * 32.0f;
+        const Vec ghost = edObjectBrushCenter(x, y);
+        const int index = course.objectCount;
+        edBeginGroup();
+        if (!edPlaceObject(x, y)) {
+            jellyGrid = false;
+            continue;
+        }
+        const MakerObject &jelly = course.objects[index];
+        jellyGrid &= ghost.x == x && ghost.y == y && jelly.x == ghost.x && jelly.y == ghost.y &&
+                     jelly.w == 64 && jelly.h == 48 &&
+                     edObjectRect(jelly).b + 8 == edSnapCoord(y, 32);
+    }
+    check(jellyGrid, "Trampoline ghosts and placements align their collision footprint with the 32px brick rows");
+
+    makerEd.grid = 16;
+    const int jellyIndex = course.objectCount;
+    edFillRect(Rect{448, 208, 576, 240});
+    const MakerObject &wideJelly = course.objects[jellyIndex];
+    check(course.objectCount == jellyIndex + 1 && wideJelly.klass == MAKER_CLASS_TRAMPOLINE &&
+              wideJelly.y == 224 && wideJelly.w == 128 && wideJelly.h == 48,
+          "Shift-fill aligns a wider trampoline to the selected row on a manual grid");
+
     edOpen(MAKER_SLOTS - 1, true, 1);
     course.objectCount = course.tileCount = 0;
     makerEd.entityCost = edEntityCost();
@@ -286,6 +313,169 @@ void makerControlChecks() {
           "Shift-fill still creates one sized water area rather than repeated water objects");
 }
 
+
+void makerCheckpointTypeChecks() {
+    const float dt = 1 / 120.0f;
+    edOpen(MAKER_SLOTS - 1, true, 1);
+    MakerLevel &course = makerEd.level;
+    course.tileCount = course.objectCount = 0;
+    course.head.width = 896;
+    course.head.height = 384;
+    course.head.startX = 48;
+    course.head.startY = 320;
+    MakerObject lamp = {};
+    lamp.klass = MAKER_CLASS_CHECKPOINT;
+    lamp.x = 304;
+    lamp.y = 176;
+    const MakerObjectDef &def = *makerDefFor(lamp.klass);
+    makerDefaultSize(def, &lamp.w, &lamp.h);
+    const int type = makerParamByKey(def, "maker-line"), angle = makerParamByKey(def, "maker-angle");
+    edAddObject(lamp);
+    edSelectSingleObject(0);
+    bool defaults = makerParam(lamp, def, type) == 0 && makerEffectiveAngle(lamp, def) == 0;
+    edCommand(CMD_PROP_INC, angle);
+    Rect rotated = edObjectRect(course.objects[0]);
+    bool lampRotates = rotated.r - rotated.l == lamp.h && rotated.t - rotated.b == lamp.w;
+    makerStartRun(course, MAKER_SLOTS - 1, true, false, Vec{0, 0});
+    for (int i = 0; i < entityCount; i++)
+        if (entities[i].kind == CHECKPOINT)
+            lampRotates &= entities[i].source->visible && entities[i].state.angle == 90 &&
+                           absf(bodies[i]->GetAngle() - 1.5707963f) < .001f;
+    bool saved = true, triggered = true, remainedSaved = true, audio = true;
+    for (int turn = 0; turn < 4; turn++) {
+        course.objects[0] = lamp;
+        makerEd.propObject = 0;
+        edCommand(CMD_PROP_INC, type);
+        for (int step = 0; step < turn; step++)
+            edCommand(CMD_PROP_INC, angle);
+        const MakerObject &marker = course.objects[0];
+        const Rect bounds = edObjectRect(marker);
+        const bool horizontal = turn % 2 != 0;
+        saved &= makerHiddenCheckpoint(marker, def) && makerEffectiveAngle(marker, def) == turn * 90 &&
+                 bounds.r - bounds.l == 32 && bounds.t - bounds.b == 32;
+        makerStartRun(course, MAKER_SLOTS - 1, true, false, Vec{0, 0});
+        int point = -1;
+        for (int i = 0; i < entityCount; i++)
+            if (entities[i].kind == CHECKPOINT)
+                point = i;
+        if (point < 0 || !bodies[point]) {
+            triggered = false;
+            continue;
+        }
+        Entity &sensor = entities[point];
+        State &bean = entities[playerIndex].state;
+        saved &= !sensor.source->visible && bodies[point]->GetFixtureList()->IsSensor() &&
+                 (horizontal ? sensor.hit.r - sensor.hit.l == 896 : sensor.hit.t - sensor.hit.b == 384);
+        Vec crossing = horizontal ? v(800, lamp.y) : v(lamp.x, 365);
+        bean.x = crossing.x;
+        bean.y = crossing.y;
+        bean.vx = bean.vy = 0;
+        restorePhysics();
+        const bool oldSound = soundEnabled;
+        soundEnabled = true;
+        const unsigned before = voiceSerial;
+        coins = 3;
+        tick(dt, false, false);
+        audio &= voiceSerial > before;
+        soundEnabled = oldSound;
+        tick(dt, false, false);
+        triggered &= sensor.state.hp == 2 && checkpoint.coins == 3 &&
+                     absf(checkpoint.state[playerIndex].x - crossing.x) < 1 &&
+                     absf(checkpoint.state[playerIndex].y - crossing.y) < 1;
+        coins = 5;
+        tick(dt, false, false);
+        remainedSaved &= sensor.state.hp == 2 && checkpoint.coins == 3;
+    }
+    check(defaults && lampRotates, "The default checkpoint is a visible lamp and rotating it turns both its bounds and sensor");
+    check(saved, "All four hidden checkpoint angles create one sensor across the course and a one-tile editor marker");
+    check(triggered && audio, "Crossing each invisible checkpoint strip saves at the touching position and plays the save sound");
+    check(remainedSaved, "Staying in an invisible checkpoint strip does not keep rearming or saving");
+    makerRun = {};
+    makerPlayLevel = 0;
+}
+
+void makerWizardCheckpointReturnChecks() {
+    const float dt = 1 / 120.0f;
+    edOpen(MAKER_SLOTS - 2, true, 1);
+    MakerLevel &course = makerEd.level;
+    course.tileCount = course.objectCount = 0;
+    course.head.startX = 48;
+    course.head.startY = 240;
+    const u64 classesToPlace[] = {MAKER_CLASS_CHECKPOINT, MAKER_CLASS_MALMAGOZ,
+                                  MAKER_CLASS_MALMAGOZ_BULLET, MAKER_CLASS_BLUE_BEETLE};
+    for (int i = 0; i < 4; i++) {
+        MakerObject item = {};
+        item.klass = classesToPlace[i];
+        item.x = 176 + i * 160.0f;
+        item.y = 192;
+        const MakerObjectDef &def = *makerDefFor(item.klass);
+        makerDefaultSize(def, &item.w, &item.h);
+        edAddObject(item);
+    }
+    makerStartRun(course, MAKER_SLOTS - 2, true, false, Vec{0, 0});
+    int wizard = -1, launcher = -1, summon = -1, placed = -1, point = -1;
+    for (int i = 0; i < entityCount; i++) {
+        Entity &e = entities[i];
+        if (e.kind == CHECKPOINT)
+            point = i;
+        if (e.kind == MAKER_WIZARD)
+            wizard = i;
+        if (e.kind == MAKER_WIZARD_LAUNCHER)
+            launcher = i;
+        if (e.makerSummonGroup == WIZARD_SUMMON_BEETLES)
+            summon = i;
+        else if (!e.makerSummonGroup && e.source->klass == MAKER_CLASS_BLUE_BEETLE)
+            placed = i;
+    }
+    bool loaded = wizard >= 0 && launcher >= 0 && summon >= 0 && placed >= 0 && point >= 0;
+    bool savedWithAttacks = false, keyedReturn = false, deathReturn = false, buttonReturn = false;
+    if (loaded) {
+        Entity &boss = entities[wizard];
+        Vec shotOrigin = v(600, 192), aim = v(1, 0);
+        placeWizardSummon(summon, v(624, 192));
+        launchMakerWizardBullet(boss, shotOrigin, aim, 180, 8);
+        launchMakerWizardBullet(entities[launcher], shotOrigin, aim, 180, 8);
+        State &bean = entities[playerIndex].state;
+        bean.x = entities[point].state.x;
+        bean.y = entities[point].state.y;
+        bean.vx = bean.vy = 0;
+        restorePhysics();
+        tick(dt, false, false);
+        tick(dt, false, false);
+        savedWithAttacks = checkpoint.state[point].hp == 2 && !checkpoint.state[summon].gone &&
+                           !entities[summon].state.gone && checkpoint.bullets[0].life > 0 &&
+                           bullets[0].life > 0;
+        auto returned = [&]() {
+            int ticks = 0;
+            while (respawnBusy(respawnTransition) && ticks++ < 420)
+                tick(dt, false, false);
+            return ticks > 0 && ticks < 420 && entities[summon].state.gone &&
+                   (!bodies[summon] || !bodies[summon]->IsActive()) &&
+                   !entities[placed].state.gone && bullets[0].life <= 0 && !shotBodies[0] &&
+                   bullets[1].life > 0 && bullets[1].state.active == launcher + 1;
+        };
+        keyPressed('S');
+        keyedReturn = returned();
+        restoreCheckpoint(); // Opening a saved course retains the snapshot.
+        die();
+        deathReturn = returned();
+        restoreCheckpoint();
+        openPause();
+        tickInterface(pauseTransitionNativeSeconds);
+        for (int i = 0; i < hudScene.level.objectCount; i++)
+            if (hudScene.nodes[i].object->has("PauseRestartBehaviour")) {
+                activate(hudScene, i);
+                buttonReturn = returned();
+                break;
+            }
+    }
+    check(loaded && savedWithAttacks, "Passing a Maker checkpoint saves while the Wizard's summoned enemy and shots remain active");
+    check(keyedReturn && deathReturn && buttonReturn,
+          "Checkpoint button, shortcut and death clear only the Maker Wizard's own summoned enemies and shots");
+    makerRun = {};
+    makerPlayLevel = 0;
+}
+
 void makerPotionFormChecks() {
     edOpen(MAKER_SLOTS - 1, true, 1);
     MakerLevel &course = makerEd.level;
@@ -300,7 +490,8 @@ void makerPotionFormChecks() {
     course.head.startX = 48;
     course.head.startY = 300;
     const MakerObjectDef *d = makerDefFor(MAKER_CLASS_POTION);
-    check(d && makerParamUsable(*d, 0), "Potion options expose an Emilio or Bean transformation target");
+    check(d && makerParamUsable(*d, 0) && d->params[0].max == POTION_MARIA,
+          "Potion options expose Emilio, Bean and Maria as transformation targets");
     MakerObject potion = {};
     potion.klass = MAKER_CLASS_POTION;
     potion.w = 32;
@@ -310,29 +501,35 @@ void makerPotionFormChecks() {
     for (int i = 0; i < 3; i++) {
         potion.x = 160 + i * 96.0f;
         potion.setMask = i == 0 ? 0 : 1;
-        potion.param[0] = i == 1 ? 1.0f : 0.0f;
+        potion.param[0] = (float)i;
         edBeginGroup();
         edAddObject(potion);
     }
     edSelectSingleObject(1);
     edCommand(CMD_PROP_DEC, 0);
     edCommand(CMD_PROP_INC, 0);
-    check(makerParam(course.objects[1], *d, 0) == 1,
-          "Potion target is changed through the real property-panel commands");
+    edSelectSingleObject(2);
+    edCommand(CMD_PROP_DEC, 0);
+    edCommand(CMD_PROP_INC, 0);
+    check(makerParam(course.objects[1], *d, 0) == POTION_BEAN &&
+              makerParam(course.objects[2], *d, 0) == POTION_MARIA,
+          "Bean and Maria are selectable through the real potion property-panel commands");
     bool saved = makerSaveLevel(MAKER_SLOTS - 1, course);
     MakerLevel loaded = {};
     makerAllocate(loaded);
     saved &= makerLoadLevel(MAKER_SLOTS - 1, loaded) &&
-             makerParam(loaded.objects[1], *d, 0) == 1;
-    check(saved, "Bean-target potions survive course save and reload without a format migration");
+             makerParam(loaded.objects[1], *d, 0) == POTION_BEAN &&
+             makerParam(loaded.objects[2], *d, 0) == POTION_MARIA;
+    check(saved, "Bean and Maria potions survive course save and reload without a format migration");
     makerStartRun(loaded, MAKER_SLOTS - 1, true, false, Vec{0, 0});
     readyTimer = transitionTime = 0;
     int bottles[3], count = 0;
     for (int i = 0; i < entityCount; i++)
         if (entities[i].kind == POTION && count < 3)
             bottles[count++] = i;
-    check(count == 3, "Both potion targets bake into real independently collectible bottle sensors");
-    bool forms = count == 3, checkpointForms = count == 3, disk = false, bounce = false;
+    check(count == 3, "All three potion targets bake into independently collectible bottle sensors");
+    bool forms = count == 3, checkpointForms = count == 3, disk = count == 3, bounce = false;
+    float walkDistance[2] = {};
     const int route[] = {2, 1, 0};
     for (int step = 0; step < count; step++) {
         Entity &bottle = entities[bottles[route[step]]];
@@ -343,24 +540,39 @@ void makerPotionFormChecks() {
         deathTimer = 0;
         restorePhysics();
         tick(1 / 120.0f, false, false);
-        bool walk = step != 1;
+        bool walk = step != 1, maria = step == 0;
         forms &= bottle.state.gone && !bodies[bottles[route[step]]]->IsActive() &&
-                 playerWalkMode == walk;
+                 playerWalkMode == walk && playerIsMaria == maria;
         for (b2Fixture *f = bodies[playerIndex]->GetFixtureList(); f; f = f->GetNext())
             if (!f->IsSensor())
                 forms &= f->GetFilterData().categoryBits == (walk ? 4 : 2);
         captureCheckpoint(false);
         playerWalkMode = !walk;
+        playerIsMaria = !maria;
         restoreCheckpoint();
-        checkpointForms &= playerWalkMode == walk;
-        if (step == 1) {
-            const char *path = "test-output/maker-bean-potion-checkpoint.dat";
-            disk = atomicWrite(path, &checkpoint, sizeof(checkpoint)) && readCheckpoint(path);
-            if (disk) {
-                playerWalkMode = true;
+        checkpointForms &= playerWalkMode == walk && playerIsMaria == maria;
+        if (step < 2) {
+            const char *path = "test-output/maker-potion-checkpoint.dat";
+            bool read = atomicWrite(path, &checkpoint, sizeof(checkpoint)) && readCheckpoint(path);
+            if (read) {
+                playerWalkMode = !walk;
+                playerIsMaria = !maria;
                 restoreCheckpoint();
-                disk &= !playerWalkMode && checkpoint.version == 28;
+                read &= playerWalkMode == walk && playerIsMaria == maria && checkpoint.version == 28;
             }
+            disk &= read;
+        }
+        if (walk) {
+            bean.x = 96;
+            bean.y = 106;
+            bean.vx = bean.vy = 0;
+            restorePhysics();
+            const int before = jumps;
+            for (int frame = 0; frame < 24; frame++)
+                tick(1 / 120.0f, false, true);
+            walkDistance[maria ? 1 : 0] = bean.x - 96;
+            forms &= jumps == before;
+        } else {
             bean.x = 128;
             bean.y = 140;
             bean.vx = bean.vy = 0;
@@ -371,10 +583,12 @@ void makerPotionFormChecks() {
             bounce = jumps > before && !playerWalkMode;
         }
     }
-    check(forms, "Real reverse-order contacts transform Emilio to Bean and back, restoring each form's collision category");
+    check(forms, "Real bottle contacts select Maria, Bean and Emilio, with unchanged walking collisions");
+    check(absf(walkDistance[0] - walkDistance[1]) < .01f && walkDistance[0] > 4,
+          "Maria and Emilio travel the same distance under identical walking inputs");
     check(checkpointForms, "Checkpoints restore the latest collected potion target rather than object-array order");
-    check(disk, "A disk checkpoint reload retains the Bean target with the existing version28 snapshot format");
-    check(bounce, "Returning from Emilio to Bean restores automatic jumps on actual terrain contact");
+    check(disk, "Disk checkpoints retain Maria or Bean with the existing version28 snapshot format");
+    check(bounce, "Returning from Maria to Bean restores automatic jumps on actual terrain contact");
     check(!*makerClass(MAKER_CLASS_POTION)->props.get("maker-potion-form"),
           "Custom potion targets leave the original campaign potion unchanged");
     makerRun = MakerRunState{};

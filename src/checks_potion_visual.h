@@ -78,28 +78,71 @@ void potionVisualChecks() {
     edited.w = 32;
     edited.h = 40;
     edited.setMask = 1;
-    u8 samples[3][48 * 56 * 4];
-    for (int i = 0; i < 3; i++) {
-        edited.param[0] = i == 1 ? 1.0f : 0.0f;
+    const int sampleSize = 48 * 56 * 4;
+    u8 (*samples)[sampleSize] = (u8 (*)[sampleSize])mkAlloc(4 * sampleSize);
+    const MakerPotionForm forms[] = {POTION_EMILIO, POTION_BEAN, POTION_MARIA, POTION_EMILIO};
+    for (int i = 0; i < 4; i++) {
+        edited.param[0] = (float)forms[i];
         glClear(GL_COLOR_BUFFER_BIT);
         edDrawObject(edited, 0, 0, 1, -1, false);
         glReadPixels(104, 68, 48, 56, GL_RGBA, GL_UNSIGNED_BYTE, samples[i]);
     }
-    int greenPixels = 0;
+    int greenPixels = 0, bluePixels = 0, liquidSurface = 0, liquidShadow = 0;
     bool unchanged = true;
-    for (int i = 0; i < sizeof(samples[0]); i += 4) {
-        const u8 *original = &samples[0][i], *green = &samples[1][i];
+    for (int i = 0; i < sampleSize; i += 4) {
+        const u8 *original = &samples[0][i], *green = &samples[1][i], *blue = &samples[2][i];
         bool purple = original[0] > original[1] && original[2] > original[1] &&
                       (int)maxf(original[0], original[2]) - (int)original[1] > 5 &&
                       !(original[0] == 255 && original[1] == 0 && original[2] == 255);
         if (purple && green[1] > green[2] && green[2] > green[0] && green[1] < 165)
             greenPixels++;
+        if (original[0] == 158 && original[1] == 46 && original[2] == 165)
+            liquidSurface = green[1];
+        if (original[0] == 84 && original[1] == 68 && original[2] == 151)
+            liquidShadow = green[1];
+        if (purple && blue[2] > blue[1] && blue[1] > blue[0])
+            bluePixels++;
         if (!purple)
-            unchanged &= memcmp(original, green, 4) == 0;
-        unchanged &= memcmp(original, &samples[2][i], 4) == 0;
+            unchanged &= memcmp(original, green, 4) == 0 && memcmp(original, blue, 4) == 0;
+        unchanged &= memcmp(original, &samples[3][i], 4) == 0;
     }
-    check(beanPotionProgram && greenPixels > 300 && unchanged,
-          "Maker Bean potion shader colours the liquid deep emerald while preserving cork, outline, and nearby Emilio draws");
+    check(makerPotionProgram && greenPixels > 300 && unchanged,
+          "Maker Bean potion shader colours the liquid green while preserving cork, outline, and nearby Emilio draws");
+    check(liquidSurface >= 125 && liquidSurface <= 165 && liquidShadow >= 85 &&
+              liquidSurface - liquidShadow >= 28,
+          "The green liquid keeps a medium-bright surface and distinct cooler shadows");
+    check(makerPotionProgram && bluePixels > 300 && unchanged,
+          "Maria's potion renders blue in Maker while keeping the original bottle and cork");
+
+    Entity maria = entities[playerIndex];
+    maria.state.x = 128;
+    const int floorY = 84;
+    maria.state.y = floorY - maria.hit.b + 1.0f;
+    maria.state.aux = -1;
+    maria.state.angle = 0;
+    playerWalkMode = playerIsMaria = true;
+    bool appearance = true;
+    for (int pose = 0; pose <= 4; pose++) {
+        const bool moving = pose != 0;
+        playerWalkMoving = moving;
+        playerWalkAge = moving ? (pose - .75f) / 5.0f : 0;
+        glClear(GL_COLOR_BUFFER_BIT);
+        drawEntity(maria);
+        glReadPixels(104, 68, 48, 56, GL_RGBA, GL_UNSIGNED_BYTE, samples[0]);
+        glClear(GL_COLOR_BUFFER_BIT);
+        const Rect art = entityRect(maria);
+        const Rect atFeet = shifted(art, 0, floorY - art.b);
+        drawActor(actor(MAKER_CLASS_MARIA), atFeet, moving ? "walking" : "", playerWalkAge, 0, true);
+        glReadPixels(104, 68, 48, 56, GL_RGBA, GL_UNSIGNED_BYTE, samples[1]);
+        appearance &= memcmp(samples[0], samples[1], sampleSize) == 0;
+        glClear(GL_COLOR_BUFFER_BIT);
+        glReadPixels(104, 68, 48, 56, GL_RGBA, GL_UNSIGNED_BYTE, samples[2]);
+        appearance &= memcmp(samples[0], samples[2], sampleSize) != 0;
+    }
+    playerWalkMode = playerWalkMoving = playerIsMaria = false;
+    playerWalkAge = 0;
+    check(appearance, "Maria's idle and four walk frames sit flush with the floor despite the collision margin");
+    mkFree(samples);
     char rows[12000] = "width,phase,frame,mask_hash,min_x,min_y,max_x,max_y\r\n";
     bool stable = true, animated = true;
     const int widths[] = {256, 320, 384, 400, 512, 640, 800};

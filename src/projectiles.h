@@ -83,6 +83,12 @@ void emitWizardDismissalPuff(const Props &p, Vec point, int layer, int slot, boo
     emitMakerWizardEffect(idnum(p.get("spawn-effect")), point, layer, -1, slot % 8, mirror);
 }
 
+void deactivateShot(int slot) {
+    bullets[slot].life = 0;
+    if (shotBodies[slot])
+        shotBodies[slot]->SetActive(false);
+}
+
 void dismissWizardProjectile(int slot) {
     Bullet &b = bullets[slot];
     if (shotFlyingNative(b) || shotDeathVisibleNative(b)) {
@@ -98,9 +104,7 @@ void dismissWizardProjectile(int slot) {
                                     makerProjectileMirrored(b));
         }
     }
-    b.life = 0;
-    if (shotBodies[slot])
-        shotBodies[slot]->SetActive(false);
+    deactivateShot(slot);
 }
 
 float shotDeathDurationNative(const Bullet &b) {
@@ -345,8 +349,9 @@ void captureProjectileExtraIgnoresNative(ProjectileExtraIgnoresNative &saved) {
 
 void restoreProjectileExtraIgnoresNative(const ProjectileExtraIgnoresNative &saved) {
     for (int slot = 0; slot < MAX_PROJECTILES; slot++)
-        memcpy(shotContacts[slot].extraIgnored, saved.targets[slot],
-               sizeof(shotContacts[slot].extraIgnored));
+        if (bullets[slot].life > 0)
+            memcpy(shotContacts[slot].extraIgnored, saved.targets[slot],
+                   sizeof(shotContacts[slot].extraIgnored));
 }
 
 void prepareShot(int slot) {
@@ -376,9 +381,7 @@ void destroyShot(int slot) {
         emitEffect(effect, shotContacts[slot].point.x, shotContacts[slot].point.y,
                    entities[playerIndex].layer);
     }
-    b.life = 0;
-    if (shotBodies[slot])
-        shotBodies[slot]->SetActive(false);
+    deactivateShot(slot);
 }
 
 void projectilePostStep() {
@@ -393,7 +396,8 @@ void projectilePostStep() {
                     destroyShot(i);
             }
             if (b.life > 0 && source.has("FinalBossBulletBehaviour") && b.state.timer > 0) {
-                Rect bounds = {camX, camY, camX + viewW, camY + viewH};
+                const Rect viewport = {camX, camY, camX + viewW, camY + viewH};
+                Rect bounds = viewport;
                 float lifetime = 0;
                 const Entity *owner = projectileOwner(b);
                 if (owner && (owner->kind == MAKER_WIZARD || owner->kind == MAKER_WIZARD_LAUNCHER)) {
@@ -407,8 +411,12 @@ void projectilePostStep() {
                 const Vec c = center(source.rect);
                 const Rect sprite = shifted(source.rect, b.state.x - c.x, b.state.y - c.y);
                 if (!overlaps(sprite, bounds) ||
-                    (lifetime > 0 && shotFlyingNative(b) && b.state.timer >= lifetime))
-                    dismissWizardProjectile(i);
+                    (lifetime > 0 && shotFlyingNative(b) && b.state.timer >= lifetime)) {
+                    if (overlaps(sprite, viewport))
+                        dismissWizardProjectile(i);
+                    else
+                        deactivateShot(i);
+                }
             }
             const Props *behaviour = source.behavior("EnemyBulletBehaviour");
             if (behaviour && behaviour->flag("will-rotate"))

@@ -192,20 +192,78 @@ void wizardDismissNativeChecks() {
     check(shotSmoke, "In 6-1, both a damaging stomp and the final stomp turn live boss shots into smoke");
 
     boss = wizardDismissPrepareNative(0, 1, selected);
-    bool edgePuff = false;
+    bool edgeCleared = false;
     if (boss >= 0) {
         Entity &shooter = entities[boss];
         const Rect art = classById(MAKER_CLASS_MALMAGOZ_BULLET)->rect;
-        const Vec edge = v(camX + viewW + (art.r - art.l) * .5f + 1, camY + viewH * .5f);
+        const Vec edge = v(camX + viewW + (art.r - art.l) * .5f - 1, camY + viewH * .5f);
         if (launchMakerWizardBullet(shooter, edge, v(1, 0), 180, 8)) {
             ensureShotBodyClass(0);
             bullets[0].state.timer = 1;
             projectilePostStep();
-            edgePuff = !shotFlyingNative(bullets[0]) && !shotBodies[0]->IsActive() &&
-                       wizardDismissSmokeAt(effect, edge, shooter.layer, false);
+            const bool partlyVisible = shotFlyingNative(bullets[0]);
+            const u32 before = emittedParticles;
+            bullets[0].state.x += 2;
+            projectilePostStep();
+            edgeCleared = partlyVisible && !shotFlyingNative(bullets[0]) &&
+                          !shotBodies[0]->IsActive() && emittedParticles == before;
         }
     }
-    check(edgePuff, "A 6-1 shot that crosses the camera edge leaves white smoke at its last position");
+    check(edgeCleared, "A 6-1 shot stays while partly on-screen and releases its body without smoke after leaving the viewport");
+    boss = wizardDismissPrepareNative(4, WIZARD_SUMMON_BEETLES, selected);
+    bool saved = false, shortcutCleared = false, deathCleared = false;
+    if (boss >= 0) {
+        Entity &shooter = entities[boss];
+        int point = -1;
+        float closest = 1e30f;
+        for (int i = 0; i < entityCount; i++) {
+            const Entity &e = entities[i];
+            float distance = absf(e.state.x - wizardArena(shooter));
+            if (e.kind == CHECKPOINT && distance < closest) {
+                closest = distance;
+                point = i;
+            }
+        }
+        if (point >= 0) {
+            State &bean = entities[playerIndex].state;
+            const State &lamp = entities[point].state;
+            bean.x = lamp.x;
+            bean.y = lamp.y;
+            bean.vx = bean.vy = 0;
+            const Vec danger = v(bean.x, bean.y);
+            placeWizardSummon(selected[0], danger);
+            bool launched = launchMakerWizardBullet(shooter, danger, v(-1, 0), 180, 8);
+            wizardMotion.pendingCount = 1;
+            wizardMotion.pending[0] = selected[1];
+            restorePhysics();
+            captureCheckpoint(false);
+            saved = launched && !checkpoint.state[selected[0]].gone && !entities[selected[0]].state.gone &&
+                    checkpoint.bullets[0].life > 0 && shotFlyingNative(bullets[0]) &&
+                    bodies[selected[0]] && bodies[selected[0]]->IsActive();
+            auto safelyReturned = [&]() {
+                const float dt = 1 / 120.0f;
+                int ticks = 0;
+                while (respawnBusy(respawnTransition) && ticks++ < 420)
+                    tick(dt, false, false);
+                bool clear = ticks > 0 && ticks < 420 && !respawnBusy(respawnTransition) &&
+                             bullets[0].life == 0 && !shotBodies[0] &&
+                             entities[selected[0]].state.gone && !bodies[selected[0]]->IsActive() &&
+                             wizardMotion.pendingCount == 0 && shooter.state.hp == 1 &&
+                             absf(bean.x - danger.x) < .01f && absf(bean.y - danger.y) < .01f &&
+                             wizardDismissSmokeCountNative(effect) == 0;
+                tick(dt, false, false);
+                return clear && deathTimer == 0;
+            };
+            keyPressed('S');
+            shortcutCleared = safelyReturned();
+            restoreCheckpoint();
+            die();
+            deathCleared = safelyReturned();
+        }
+    }
+    check(saved, "Saving at a 6-1 checkpoint preserves a live summoned enemy and shot over the spawn");
+    check(shortcutCleared && deathCleared,
+          "The 6-1 checkpoint shortcut and death remove old summons and shots before Bean can be hit again");
     atomicWrite("test-output/wizard-dismiss-results.txt", testLog, lstrlenA(testLog));
     lstrcpyA(saveRoot, oldRoot);
     startStage(0);

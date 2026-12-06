@@ -12,6 +12,24 @@ struct MakerRunState {
 
 MakerRunState makerRun;
 
+enum MakerPotionForm { POTION_EMILIO, POTION_BEAN, POTION_MARIA };
+const u64 MAKER_CLASS_MARIA = 708770993612ULL;
+
+MakerPotionForm makerPotionTarget(const Object &potion) {
+    float form = potion.props.num("maker-potion-form");
+    return form == POTION_BEAN ? POTION_BEAN : form == POTION_MARIA ? POTION_MARIA : POTION_EMILIO;
+}
+
+bool makerCheckpointSideways(float angle) {
+    return angle == 90 || angle == 270;
+}
+
+Rect makerCheckpointStrip(Vec point, Vec size, float angle) {
+    if (makerCheckpointSideways(angle))
+        return Rect{0, point.y - 16, size.x, point.y + 16};
+    return Rect{point.x - 16, 0, point.x + 16, size.y};
+}
+
 const u64 MAKER_CLASS_MALMAGOZ = 489958974619ULL;
 const u64 MAKER_CLASS_MALMAGOZ_BULLET = 537747635566ULL;
 const u64 MAKER_CLASS_BLUE_BEETLE = 14264481342587988014ULL;

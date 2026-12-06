@@ -987,6 +987,12 @@ void makerBakeObject(const MakerLevel &course, const MakerObject &mo, const Make
         makerSetInt(o->props, "actlet-height", d.cellH > 0 ? d.cellH : 32, m);
     }
     makerApplyParams(*o, mo, d, m);
+    if (makerHiddenCheckpoint(mo, d)) {
+        o->rect = makerCheckpointStrip(Vec{mo.x, mo.y},
+                                      Vec{(float)course.head.width, (float)course.head.height}, o->angle);
+        o->angle = 0; // The strip is already axis-aligned in world coordinates.
+        o->visible = 0;
+    }
     makerTrackQuads(makerTrack(mo, d), [&](const MakerTile &q) {
         tiles.quad(objectLayer, o->z - 1, textures.map(q.group, q.texture),
                    q.l, q.b, q.r, q.t, q.uv);

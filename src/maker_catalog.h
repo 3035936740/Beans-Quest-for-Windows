@@ -949,7 +949,11 @@ const MakerParamDef makerCheckpointParams[] = {
     {"Rearm width", PARAM_NUMBER, WRITE_SET, 0, "CheckpointBehaviour", "reactivate-dist-x", 0, 64,
      960, 16, 240, 0, "px"},
     {"Rearm height", PARAM_NUMBER, WRITE_SET, 0, "CheckpointBehaviour", "reactivate-dist-y", 0, 32,
-     960, 16, 160, 0, "px"}};
+     960, 16, 160, 0, "px"},
+    {"Type", PARAM_CHOICE, WRITE_SET, PARAM_USE_DEFAULT, "CheckpointBehaviour", "maker-line",
+     0, 0, 1, 1, 0, "1 - Lamp|2 - Hidden line", 0},
+    {"Angle", PARAM_CHOICE, WRITE_SET, PARAM_USE_DEFAULT, "CheckpointBehaviour", "maker-angle",
+     0, 0, 3, 1, 0, "0 deg|90 deg|180 deg|270 deg", 0}};
 
 const MakerParamDef makerHelperParams[] = {
     {"Lift speed", PARAM_NUMBER, WRITE_SET, 0, "HelperBirdBehaviour", "max-fly-speed", 0, 20, 400,
@@ -994,7 +998,8 @@ const MakerParamDef makerGemParams[] = {
 
 const MakerParamDef makerPotionParams[] = {
     {"Transform into", PARAM_CHOICE, WRITE_POTION_FORM, PARAM_USE_DEFAULT,
-     "UnbeanPotionBehaviour", 0, 0, 0, 1, 1, 0, "Emilio|Bean", 0}};
+     "UnbeanPotionBehaviour", 0, 0, POTION_EMILIO, POTION_MARIA, 1, POTION_EMILIO,
+     "Emilio|Bean|Maria", 0}};
 
 const u64 MAKER_CLASS_CANNON_RIGHT = 303150949257ULL;
 const u64 MAKER_CLASS_CANNON_LEFT = 117211337098ULL;
@@ -1044,7 +1049,7 @@ const MakerObjectDef makerObjectDefs[] = {
     {"Axolotl", MAKER_CLASS_AXOLOTL, OBJ_ITEM, OBJ_UNIQUE, 0, 0, 0, 0, 0, 0,
      "The hidden salamander, one per course"},
     {"Potion", MAKER_CLASS_POTION, OBJ_ITEM, 0, 0, 0, 0, 0, MAKER_PARAMS(makerPotionParams),
-     "Choose Emilio (walking) or Bean (bouncing)"},
+     "Choose bouncing Bean or walking Emilio or Maria"},
     {"Checkpoint", MAKER_CLASS_CHECKPOINT, OBJ_ITEM, 0, 0, 0, 0, 0,
      MAKER_PARAMS(makerCheckpointParams), "Save lamp"},
     {"Goal Spring", MAKER_CLASS_GOAL, OBJ_ITEM, 0, 0, 0, 0, 0, 0, 0, "Finishes the course"},
@@ -1094,7 +1099,7 @@ const MakerObjectDef makerObjectDefs[] = {
      MAKER_PARAMS(makerSpikeParams), "Spike balls; can follow a switch group"},
     {"Spring", 4105260327524925064ULL, OBJ_GIZMO, OBJ_RESIZE_X, 32, 48, 32, 48,
      MAKER_PARAMS(makerSpringParams), "Launches Bean upwards"},
-    {"Trampoline", 271445704564135871ULL, OBJ_GIZMO, OBJ_RESIZE_X, 64, 48, 64, 48,
+    {"Trampoline", MAKER_CLASS_TRAMPOLINE, OBJ_GIZMO, OBJ_RESIZE_X, 64, 48, 64, 48,
      MAKER_PARAMS(makerTrampolineParams), "Keeps Bean's bounce height"},
     {"Bouncer", 11607860035091918041ULL, OBJ_GIZMO, 0, 0, 0, 0, 0, MAKER_PARAMS(makerBouncerParams),
      "Pinball bumper"},
@@ -1394,7 +1399,13 @@ float makerEffectiveAngle(const MakerObject &o, const MakerObjectDef &d) {
         const float angles[4] = {0, 90, 0, 270};
         return angles[makerRound(makerParam(o, d, 0)) & 3];
     }
+    if (d.klass == MAKER_CLASS_CHECKPOINT)
+        return makerRound(makerParam(o, d, makerParamByKey(d, "maker-angle"))) * 90.0f;
     return o.angle;
+}
+
+bool makerHiddenCheckpoint(const MakerObject &o, const MakerObjectDef &d) {
+    return d.klass == MAKER_CLASS_CHECKPOINT && makerParam(o, d, makerParamByKey(d, "maker-line")) > .5f;
 }
 
 // Size an object initially, keeping actlet groups whole cells and actors at authored size.

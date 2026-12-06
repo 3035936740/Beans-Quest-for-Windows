@@ -619,6 +619,25 @@ void makerWizardSummonCleanupChecks() {
     check(owner.state.active == 4 && entities[beetle].state.gone == 1 &&
               wizardDismissSmokeCountNative(puff) == 1 && !entities[other].state.gone,
           "The final hit also dismisses that boss's summons and plays the puff");
+
+    clearEffects();
+    camX = 300;
+    camY = 0;
+    bool expiryVisible = false, expiryOffscreen = false;
+    const Vec expiryPositions[] = {v(332, 112), v(48, 112)};
+    for (int i = 0; i < 2; i++) {
+        if (!launchMakerWizardBullet(entities[right], expiryPositions[i], v(1, 0), 180, 8))
+            continue;
+        bullets[0].state.timer = 8;
+        const u32 before = emittedParticles;
+        projectilePostStep();
+        if (i == 0)
+            expiryVisible = bullets[0].life == 0 && emittedParticles > before;
+        else
+            expiryOffscreen = bullets[0].life == 0 && emittedParticles == before;
+    }
+    check(expiryVisible && expiryOffscreen,
+          "Maker projectile expiry keeps smoke in view and is silent outside the viewport");
 }
 
 void makerSecretAreaChecks() {

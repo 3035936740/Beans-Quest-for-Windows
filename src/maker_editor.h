@@ -231,6 +231,13 @@ Vec edDragPoint(float x, float y) {
 }
 
 Rect edObjectRect(const MakerObject &o) {
+    if (o.klass == MAKER_CLASS_CHECKPOINT) {
+        const MakerObjectDef &d = *makerDefFor(o.klass);
+        if (makerHiddenCheckpoint(o, d))
+            return makerCentered(o.x, o.y, 32, 32);
+        if (makerCheckpointSideways(makerEffectiveAngle(o, d)))
+            return makerCentered(o.x, o.y, o.h, o.w);
+    }
     return makerCentered(o.x, o.y, o.w, o.h);
 }
 
@@ -936,10 +943,15 @@ float edSnapCoord(float w, float size) {
     return makerFloor((w - size * 0.5f + g * 0.5f) / g) * g;
 }
 
+float edObjectSnapHeight(const MakerObjectDef &d, float artworkHeight) {
+    // The switch includes a projecting button and the trampoline includes transparent
+    // padding. Both have a centered 32-pixel collision footprint.
+    return d.klass == MAKER_CLASS_SWITCH || d.klass == MAKER_CLASS_TRAMPOLINE ? 32 : artworkHeight;
+}
+
 Vec edObjectBrushCenter(float wx, float wy) {
     const MakerBrush &b = makerEd.brush;
-    // The switch's 32x48 artwork includes its projecting button; snap its solid 32x32 core.
-    float w = b.w, h = makerObjectDefs[b.def].klass == MAKER_CLASS_SWITCH ? 32 : b.h;
+    float w = b.w, h = edObjectSnapHeight(makerObjectDefs[b.def], b.h);
     return Vec{edSnapCoord(wx, w) + w * .5f, edSnapCoord(wy, h) + h * .5f};
 }
 
@@ -1139,12 +1151,12 @@ void edFillRect(Rect r) {
             MakerBrush saved = b;
             b.w = w;
             b.h = h;
-            edPlaceObject(r.l + w * 0.5f, r.b + h * 0.5f);
+            edPlaceObject(r.l + w * .5f, r.b + edObjectSnapHeight(d, h) * .5f);
             b = saved;
         } else if (d.flags & (OBJ_UNIQUE | OBJ_START))
             edPlaceObject((r.l + r.r) * 0.5f, (r.b + r.t) * 0.5f);
         else {
-            float w = b.w, h = d.klass == MAKER_CLASS_SWITCH ? 32 : b.h;
+            float w = b.w, h = edObjectSnapHeight(d, b.h);
             int attempts = 0;
             for (float y = r.b; y + h <= r.t + .5f && attempts < 4000; y += h)
                 for (float x = r.l; x + w <= r.r + .5f && attempts < 4000; x += w) {
@@ -1884,7 +1896,18 @@ void edDrawObject(const MakerObject &o, float dx, float dy, float alpha, int ind
     MakerObject m = o;
     m.x += dx;
     m.y += dy;
-    Rect r = edObjectRect(m);
+    if (makerHiddenCheckpoint(m, *d)) {
+        if (marks) {
+            const MakerHeader &head = makerEd.level.head;
+            Rect strip = makerCheckpointStrip(Vec{m.x, m.y}, Vec{(float)head.width, (float)head.height},
+                                             makerEffectiveAngle(m, *d));
+            mkRect(strip.l, strip.b, strip.r - strip.l, strip.t - strip.b,
+                   0x80d9ff00 | (u32)(int)(55 * alpha));
+            mkFrame(m.x - 16, m.y - 16, 32, 32, 0x80d9ff00 | (u32)(int)(255 * alpha), 1 / makerEd.zoom);
+        }
+        return;
+    }
+    Rect r = makerCentered(m.x, m.y, m.w, m.h);
     if (marks)
         makerTrackQuads(makerTrack(m, *d), [&](const MakerTile &q) { edDrawTile(q, 0, 0, alpha); });
     if (d->flags & (OBJ_FREE | OBJ_INVISIBLE)) {
@@ -1935,15 +1958,17 @@ void edDrawObject(const MakerObject &o, float dx, float dy, float alpha, int ind
     if (out >= 0 && makerParamUsable(*d, out) && makerParam(m, *d, out) < 0.5f)
         anim = "off";
     float angle = makerEffectiveAngle(m, *d);
-    bool beanPotion = klass == MAKER_CLASS_POTION && makerParam(m, *d, 0) > .5f;
+    const bool potion = klass == MAKER_CLASS_POTION;
+    const MakerPotionForm potionForm =
+        potion ? (MakerPotionForm)makerRound(makerParam(m, *d, 0)) : POTION_EMILIO;
     if (klass == MAKER_CLASS_BIRD_PERCH) {
         MakerTile pole[2];
         const int count = marks ? makerPerchPoleQuads(makerEd.level, m, *d, pole) : 0;
         for (int i = 0; i < count; i++)
             edDrawTile(pole[i], 0, 0, alpha);
         drawActor(a, r, anim, 0, angle, makerPerchMirrored(m, *d), -1, alpha);
-    } else if (beanPotion)
-        drawBeanPotion(a, r, anim, makerEd.age, angle, alpha);
+    } else if (potionForm != POTION_EMILIO)
+        drawMakerPotion(a, r, anim, makerEd.age, angle, alpha, potionForm);
     else if (makerPivotPlatform(klass))
         drawMakerPivotPlatform(klass, r, angle, makerParam(m, *d, makerParamByKey(*d, "maker-show-pivot")) > .5f,
                               alpha);
@@ -1984,8 +2009,10 @@ void edDrawObject(const MakerObject &o, float dx, float dy, float alpha, int ind
         tag >= 0 && makerParamUsable(*d, tag) ? makerRound(makerParam(m, *d, tag)) + shift : 0;
     const u32 colours[4] = {0xff4060ff, 0x4080ffff, 0x40d060ff, 0xffd040ff};
     u32 tagColour = colour > 0 ? colours[(colour - 1) & 3] : 0;
-    if (klass == MAKER_CLASS_POTION)
-        tagColour = beanPotion ? 0x40d060ff : 0xb050e0ff;
+    if (potion) {
+        const u32 potionColours[] = {0xb050e0ff, 0x40d060ff, 0x508edcff};
+        tagColour = potionColours[potionForm];
+    }
     if (tagColour) {
         float size = 7 / makerEd.zoom;
         mkRect(r.r - size, r.t - size, size, size,
@@ -2378,7 +2405,7 @@ void edDrawCanvas() {
             const MakerBrush &b = makerEd.brush;
             const MakerObjectDef &d = makerObjectDefs[b.def];
             if (!(d.flags & (OBJ_RESIZE_X | OBJ_RESIZE_Y | OBJ_UNIQUE | OBJ_START))) {
-                float w = b.w, h = d.klass == MAKER_CLASS_SWITCH ? 32 : b.h;
+                float w = b.w, h = edObjectSnapHeight(d, b.h);
                 int count = 0;
                 for (float y = r.b; y + h <= r.t + .5f && count < 4000; y += h)
                     for (float x = r.l; x + w <= r.r + .5f && count < 4000; x += w) {

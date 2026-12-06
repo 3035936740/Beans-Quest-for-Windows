@@ -33,7 +33,15 @@ bool checkpointRearmNative(Entity &point, const State &bean) {
     float dx = config->num("reactivate-dist-x", 240), dy = config->num("reactivate-dist-y", 160);
     // PrePhysicsStep 0x15fcc0..0x15fe3c: strict OR of axis distances.
     // Merely leaving the sensor does not arm the checkpoint again.
-    if (absf(bean.x - point.state.x) > dx || absf(bean.y - point.state.y) > dy) {
+    bool outsideX = absf(bean.x - point.state.x) > dx;
+    bool outsideY = absf(bean.y - point.state.y) > dy;
+    if (config->flag("maker-line")) {
+        if (makerCheckpointSideways(config->num("maker-angle") * 90))
+            outsideX = false;
+        else
+            outsideY = false;
+    }
+    if (outsideX || outsideY) {
         point.state.hp = 3;
         point.state.active = 2;
         return true;

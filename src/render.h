@@ -98,8 +98,11 @@ void centered(float y, const char *s, float h = 12, float r = 1, float g = 1, fl
 
 // Compatibility-profile fragment shader: the fixed pipeline supplies UV and vertex colour.
 typedef void (APIENTRY *UseSpriteProgram)(GLuint);
+typedef void (APIENTRY *SetSpriteUniformInt)(GLint, GLint);
 UseSpriteProgram usePotionProgram;
-GLuint beanPotionProgram;
+SetSpriteUniformInt setPotionUniformInt;
+GLuint makerPotionProgram;
+GLint potionPaletteUniform;
 
 template <typename T> T spriteShaderProc(const char *name) {
     PROC proc = wglGetProcAddress(name);
@@ -107,7 +110,7 @@ template <typename T> T spriteShaderProc(const char *name) {
     return address <= 3 || address == (UINT_PTR)-1 ? 0 : (T)proc;
 }
 
-GLuint createBeanPotionProgram() {
+GLuint createMakerPotionProgram() {
     auto createShader = spriteShaderProc<GLuint (APIENTRY *)(GLenum)>("glCreateShader");
     auto shaderSource = spriteShaderProc<void (APIENTRY *)(GLuint, GLsizei, const char *const *, const GLint *)>("glShaderSource");
     auto compileShader = spriteShaderProc<void (APIENTRY *)(GLuint)>("glCompileShader");
@@ -118,27 +121,41 @@ GLuint createBeanPotionProgram() {
     auto linkProgram = spriteShaderProc<void (APIENTRY *)(GLuint)>("glLinkProgram");
     auto getProgram = spriteShaderProc<void (APIENTRY *)(GLuint, GLenum, GLint *)>("glGetProgramiv");
     auto deleteProgram = spriteShaderProc<void (APIENTRY *)(GLuint)>("glDeleteProgram");
+    auto getUniformLocation = spriteShaderProc<GLint (APIENTRY *)(GLuint, const char *)>("glGetUniformLocation");
     usePotionProgram = spriteShaderProc<UseSpriteProgram>("glUseProgram");
+    setPotionUniformInt = spriteShaderProc<SetSpriteUniformInt>("glUniform1i");
     if (!createShader || !shaderSource || !compileShader || !getShader || !deleteShader ||
         !createProgram || !attachShader || !linkProgram || !getProgram || !deleteProgram ||
-        !usePotionProgram)
+        !usePotionProgram || !getUniformLocation || !setPotionUniformInt)
         return 0;
 
     const char *source = R"GLSL(#version 110
 uniform sampler2D sprite;
+uniform int bluePotion;
 void main() {
     vec4 texel = texture2D(sprite, gl_TexCoord[0].st);
     float value = max(texel.r, max(texel.g, texel.b));
     float low = min(texel.r, min(texel.g, texel.b));
     float chroma = value - low;
-    // Shift the purple liquid and its highlights to a deep emerald hue.
+    // The warmer purple texels are the liquid surface. Preserve that contrast with
+    // separate surface and shadow colours, even when their brightness values are close.
     // Keep warm cork colours and neutral outline pixels intact.
     if (chroma > 0.02 && texel.b > texel.g && texel.r > texel.g) {
-        float saturation = min(1.0, 1.22 * chroma / value);
-        float highlight = smoothstep(0.64, 0.86, value) * (1.0 - saturation);
-        float green = value * mix(0.84, 1.04, highlight);
-        float minimum = green * (1.0 - saturation);
-        texel.rgb = vec3(minimum, green, mix(minimum, green, 0.34));
+        float warmth = (texel.r - texel.g) / max(texel.b - texel.g, 0.02);
+        float surface = smoothstep(0.16, 0.94, warmth);
+        float sheen = smoothstep(0.62, 0.84, value);
+        float neutrality = 1.0 - chroma / value;
+        vec3 liquid;
+        vec3 highlight;
+        if (bluePotion != 0) {
+            liquid = mix(vec3(0.19, 0.31, 0.48), vec3(0.22, 0.48, 0.69), surface);
+            highlight = mix(vec3(0.56, 0.72, 0.82), vec3(0.72, 0.80, 0.89), neutrality);
+        } else {
+            liquid = mix(vec3(0.23, 0.40, 0.38), vec3(0.24, 0.55, 0.35), surface);
+            highlight = mix(vec3(0.55, 0.75, 0.66), vec3(0.75, 0.84, 0.77), neutrality);
+        }
+        liquid *= min(value / 0.55, 1.0);
+        texel.rgb = mix(liquid, highlight, sheen);
     }
     gl_FragColor = texel * gl_Color;
 }
@@ -155,7 +172,9 @@ void main() {
         attachShader(program, shader);
         linkProgram(program);
         getProgram(program, 0x8B82, &ok); // GL_LINK_STATUS
-        if (!ok) {
+        if (ok)
+            potionPaletteUniform = getUniformLocation(program, "bluePotion");
+        if (!ok || potionPaletteUniform < 0) {
             deleteProgram(program);
             program = 0;
         }
@@ -200,16 +219,20 @@ void drawActor(Actor *a, Rect r, const char *name, float time, float angle = 0, 
     glPopMatrix();
 }
 
-void drawBeanPotion(Actor *a, Rect r, const char *anim, float time, float angle, float alpha) {
+void drawMakerPotion(Actor *a, Rect r, const char *anim, float time, float angle, float alpha,
+                     MakerPotionForm form) {
     static bool initialized;
-    if (!initialized) {
-        beanPotionProgram = createBeanPotionProgram();
+    if (form != POTION_EMILIO && !initialized) {
+        makerPotionProgram = createMakerPotionProgram();
         initialized = true;
     }
-    if (beanPotionProgram)
-        usePotionProgram(beanPotionProgram);
+    bool tinted = form != POTION_EMILIO && makerPotionProgram;
+    if (tinted) {
+        usePotionProgram(makerPotionProgram);
+        setPotionUniformInt(potionPaletteUniform, form == POTION_MARIA);
+    }
     drawActor(a, r, anim, time, angle, false, -1, alpha);
-    if (beanPotionProgram)
+    if (tinted)
         usePotionProgram(0);
 }
 
@@ -643,8 +666,16 @@ void drawEntity(Entity &e, Level *scene = 0, float cameraX = 0, float cameraY = 
     }
     if (e.kind == PLAYER && !scene && playerWalkMode) {
         bool moving = playerWalkMoving;
-        anim = moving ? "emilio-walking" : "emilio-standing";
         animationTime = moving ? playerWalkAge : playerWalkIdleAge;
+        if (playerIsMaria) {
+            // Compensate for the Box2D contact margin in the sprite position only.
+            const float floorInset = 1.25f;
+            Rect appearance = shifted(r, 0, e.hit.b - e.local.b - floorInset);
+            drawActor(actor(MAKER_CLASS_MARIA), appearance, moving ? "walking" : "",
+                      animationTime, e.state.angle, flip, -1, alpha);
+            return;
+        }
+        anim = moving ? "emilio-walking" : "emilio-standing";
         endAction = ANIMATION_LOOP;
         float cy = (r.b + r.t) * 0.5f;
         r.b = cy + (r.b - cy) * 3;
@@ -747,12 +778,13 @@ void drawEntity(Entity &e, Level *scene = 0, float cameraX = 0, float cameraY = 
     }
     if (!scene)
         bulletSourceAnimationPose(e, &anim, &animationTime, &endAction);
+    MakerPotionForm potionForm = e.kind == POTION ? makerPotionTarget(*e.source) : POTION_EMILIO;
     if (!scene && makerRun.active && makerPivotPlatform(e.source->klass)) {
         const Props *p = e.source->behavior(e.source->klass == MAKER_CLASS_SEESAW ?
                                             "SeesawBehaviour" : "RotatingBehaviour");
         drawMakerPivotPlatform(e.source->klass, r, e.state.angle, !p || p->flag("maker-show-pivot", true), alpha);
-    } else if (e.kind == POTION && e.source->props.flag("maker-potion-form"))
-        drawBeanPotion(e.art, r, anim, animationTime, e.state.angle, alpha);
+    } else if (potionForm != POTION_EMILIO)
+        drawMakerPotion(e.art, r, anim, animationTime, e.state.angle, alpha, potionForm);
     else
         drawActor(e.art, r, anim, animationTime, e.state.angle, flip, frame, alpha, endAction);
     if (e.kind == BOSS && !bossBodyOnly) {

@@ -1007,6 +1007,8 @@ extern "C" void WINAPI start() {
             makerGridChecks();
             makerControlChecks();
             makerWaterRenderChecks();
+            makerCheckpointTypeChecks();
+            makerWizardCheckpointReturnChecks();
             makerPotionFormChecks();
             singleCollectableLifecycleNativeChecks();
             atomicWrite("test-output/maker-water-controls-results.txt", testLog, lstrlenA(testLog));
