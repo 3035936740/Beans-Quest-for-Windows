@@ -957,6 +957,27 @@ void makerPropertyAndTrackChecks() {
     check(track && hidden.end == hidden.begin,
           "Default-on movement tracks match horizontal and vertical paths and can be hidden");
 
+    bool enemyDefaults = true;
+    const u64 enemies[] = {17108215598456197958ULL, 8234400683372717661ULL};
+    for (u64 klass : enemies) {
+        MakerObject enemy = {};
+        enemy.klass = klass;
+        const MakerObjectDef &enemyDef = *makerDefFor(klass);
+        int trackSetting = makerParamByKey(enemyDef, "maker-show-track");
+        if (!makerParamUsable(enemyDef, trackSetting)) {
+            enemyDefaults = false;
+            continue;
+        }
+        const MakerTrack defaultTrack = makerTrack(enemy, enemyDef);
+        enemyDefaults &= makerParam(enemy, enemyDef, trackSetting) == 0 &&
+                         defaultTrack.begin == defaultTrack.end;
+        enemy.setMask |= 1u << trackSetting;
+        enemy.param[trackSetting] = 1;
+        const MakerTrack enabledTrack = makerTrack(enemy, enemyDef);
+        enemyDefaults &= enabledTrack.end > enabledTrack.begin;
+    }
+    check(enemyDefaults, "Bird and Spider hide their tracks by default but still draw explicitly enabled tracks");
+
     resizeWindow(640, 360);
     nativeViewportProjection();
     glEnable(GL_BLEND);

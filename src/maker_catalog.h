@@ -633,7 +633,8 @@ enum MakerObjectFlags {
     OBJ_INVISIBLE = 256,
     OBJ_TURRET = 512,
     OBJ_START = 1024,
-    OBJ_PARTICLES = 2048
+    OBJ_PARTICLES = 2048,
+    OBJ_TRACK_OFF_BY_DEFAULT = 4096
 };
 
 enum MakerParamKind { PARAM_NUMBER, PARAM_TOGGLE, PARAM_CHOICE };
@@ -1065,9 +1066,9 @@ const MakerObjectDef makerObjectDefs[] = {
      "Armoured walker"},
     {"Orbit Beetle", 3216410667731258ULL, OBJ_ENEMY, 0, 0, 0, 0, 0,
      MAKER_PARAMS(makerOrbitBeetleParams), "Walker guarded by a circling spike ball"},
-    {"Bird", 17108215598456197958ULL, OBJ_ENEMY, 0, 0, 0, 0, 0, MAKER_PARAMS(makerOscillatorParams),
-     "Patrols back and forth"},
-    {"Spider", 8234400683372717661ULL, OBJ_ENEMY, 0, 0, 0, 0, 0,
+    {"Bird", 17108215598456197958ULL, OBJ_ENEMY, OBJ_TRACK_OFF_BY_DEFAULT, 0, 0, 0, 0,
+     MAKER_PARAMS(makerOscillatorParams), "Patrols back and forth"},
+    {"Spider", 8234400683372717661ULL, OBJ_ENEMY, OBJ_TRACK_OFF_BY_DEFAULT, 0, 0, 0, 0,
      MAKER_PARAMS(makerOscillatorParams), "Hangs and patrols"},
     {"Bat", 4746640408543148145ULL, OBJ_ENEMY, 0, 0, 0, 0, 0, MAKER_PARAMS(makerOrbitParams),
      "Circles around a point"},
@@ -1257,6 +1258,8 @@ float makerParamDefault(const MakerObjectDef &d, int index) {
     if (index < 0 || index >= d.paramCount)
         return 0;
     const MakerParamDef &p = d.params[index];
+    if ((d.flags & OBJ_TRACK_OFF_BY_DEFAULT) && p.key && eq(p.key, "maker-show-track"))
+        return 0;
     if (p.flags & PARAM_USE_DEFAULT)
         return p.def;
     Object *c = makerClass(d.klass);
