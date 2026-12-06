@@ -77,6 +77,7 @@ void widescreenResolutionChecks() {
     check(
         actual,
         "The real Graphics Apply button produces exact16:9client dimensions and matching full-window viewport/pointer coordinates for every listed resolution");
+    bool centered = buttons;
     for (int i = 0; i < WINDOW_RESOLUTION_COUNT && buttons; i++) {
         UiPreferences old = {0x55535142, 1, i, 0, 1, 0};
         old.checksum = hashBytes(&old, sizeof(old) - 4);
@@ -89,12 +90,30 @@ void widescreenResolutionChecks() {
         legacy &= resolutionChoice == i && windowMode && turbo &&
                   client.right == windowResolutions[i].width &&
                   client.bottom == windowResolutions[i].height;
+        RECT bounds = {};
+        MONITORINFO monitor = {};
+        monitor.cbSize = sizeof(monitor);
+        centered &= GetWindowRect(window, &bounds) &&
+                    GetMonitorInfoA(MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST), &monitor) &&
+                    absf((float)(bounds.left + bounds.right - monitor.rcWork.left - monitor.rcWork.right)) <= 1 &&
+                    absf((float)(bounds.top + bounds.bottom - monitor.rcWork.top - monitor.rcWork.bottom)) <= 1;
         world &= checkpoint.checksum == saved &&
                  hashBytes(entities, sizeof(Entity) * entityCount) == actorHash;
     }
+    check(centered, "Windowed startup centers the outer window in the monitor work area at every saved resolution");
     check(
         legacy,
         "Existing version1settings keep their width-choice index,window mode and Turbo preference while reopening at the corresponding new16:9height");
+    // Exercise Win32 Alt+Enter and the same preference reload used at startup.
+    SendMessageA(window, WM_SYSKEYDOWN, VK_RETURN, 1L << 29);
+    initInterface();
+    bool reopenedFullscreen = fullscreen && !windowMode;
+    SendMessageA(window, WM_SYSKEYDOWN, VK_RETURN, (1L << 29) | (1L << 30));
+    reopenedFullscreen &= fullscreen;
+    SendMessageA(window, WM_SYSKEYDOWN, VK_RETURN, 1L << 29);
+    initInterface();
+    check(reopenedFullscreen && !fullscreen && windowMode,
+          "Alt+Enter persists fullscreen and windowed mode across startup preference reloads and ignores key repeats");
     check(
         world,
         "Applying every widescreen choice and reloading settings leaves the actual5-3Bean world state and existing checkpoint bytes unchanged");

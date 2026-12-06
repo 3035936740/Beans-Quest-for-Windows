@@ -220,6 +220,11 @@ Bindings bindings;
 int *primaryKey = bindings.primary;
 int *secondaryKey = bindings.secondary;
 void toggleFullscreen();
+void toggleFullscreenShortcut() {
+    toggleFullscreen();
+    windowMode = !fullscreen;
+    writePreferences();
+}
 void resizeWindow(int w, int h);
 void navigate(u64 id);
 void confirm();
@@ -772,6 +777,18 @@ void initInterface() {
         if (windowMode)
             resizeWindow(windowResolutions[resolutionChoice].width,
                          windowResolutions[resolutionChoice].height);
+    }
+    if (!fullscreen) {
+        RECT bounds;
+        MONITORINFO monitor = {};
+        monitor.cbSize = sizeof(monitor);
+        HMONITOR target = MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST);
+        if (GetWindowRect(window, &bounds) && GetMonitorInfoA(target, &monitor)) {
+            const RECT &work = monitor.rcWork;
+            int x = work.left + (work.right - work.left - (bounds.right - bounds.left)) / 2;
+            int y = work.top + (work.bottom - work.top - (bounds.bottom - bounds.top)) / 2;
+            SetWindowPos(window, 0, x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+        }
     }
     navigate(9740832380187429308ULL);
 }
@@ -2014,9 +2031,7 @@ void keyPressed(int key) {
         return;
     }
     if (key == VK_F11) {
-        toggleFullscreen();
-        windowMode = !fullscreen;
-        writePreferences();
+        toggleFullscreenShortcut();
         return;
     }
     if (key == VK_SPACE || key == VK_RETURN) {

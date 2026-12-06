@@ -13,6 +13,7 @@ An unofficial C++ reconstruction of Bean's Quest for Windows, intended for learn
 - Clearing a stage within its Gold Shoe jump limit displays the Gold Shoe result screen.
 - Keyboard bindings can be customized.
 - Drag the window edges to resize it. The game view and HUD adapt to the new window size, and level backgrounds extend to fill the visible area, including in widescreen layouts.
+- Press `Alt + Enter` to switch between fullscreen and windowed mode. The game remembers your last window mode.
 - Create and playtest custom levels in **Maker** mode.
 - Type `SKELETONKEY` on the title screen to unlock all stages and **Maker**.
 - Movement feel, collision behavior, and physics aim to match the original game as closely as possible.

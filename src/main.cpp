@@ -148,7 +148,7 @@ LRESULT CALLBACK procedure(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_SYSKEYDOWN:
         if (wp == VK_RETURN) {
             if (!(lp & (1L << 30)))
-                toggleFullscreen();
+                toggleFullscreenShortcut();
             return 0;
         }
         // Alt is the course editor's eyedropper modifier; keep it from opening the window menu.
@@ -168,7 +168,7 @@ LRESULT CALLBACK procedure(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 }
 
 // Create the game window and compatible OpenGL context before any resource uploads.
-void initWindow(bool hidden) {
+void initWindow() {
     HINSTANCE inst = GetModuleHandleA(0);
     WNDCLASSA wc = {};
     wc.style = CS_OWNDC;
@@ -216,10 +216,7 @@ void initWindow(bool hidden) {
     GetClientRect(window, &client);
     resize(client.right, client.bottom);
     initFont();
-    if (!hidden) {
-        ShowWindow(window, SW_SHOW);
-        UpdateWindow(window);
-    }
+
 }
 #if BQ_ENABLE_TESTS
 void capture(const char *file) {
@@ -958,7 +955,7 @@ extern "C" void WINAPI start() {
 #endif
     permanent.init(160 * 1024 * 1024);
     levelArena.init(32 * 1024 * 1024);
-    initWindow(testing || audioTesting);
+    initWindow();
 #if BQ_ENABLE_TESTS
     if (testing)
         resizeWindow(1024, 768);
@@ -1768,6 +1765,8 @@ extern "C" void WINAPI start() {
     readProgress();
     initAudio(soundFiles);
     initInterface();
+    ShowWindow(window, SW_SHOW);
+    UpdateWindow(window);
     timeBeginPeriod(1);
     LARGE_INTEGER frequency, last, now;
     QueryPerformanceFrequency(&frequency);
