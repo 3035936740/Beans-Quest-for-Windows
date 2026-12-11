@@ -28,6 +28,11 @@ The Windows version reached **100% completion** in a manual playthrough. This ve
 
 I played through the whole game myself to get that 100%. Every Gold Shoe, every gem, and every axolotl in every stage. Those Gold Shoes were brutal. My hands really hurt by the end, but I'm glad I finished!
 
+## Development Credits
+
+- **Bing:** Project direction, reverse engineering, game mechanics research, architectural decisions, testing, and quality assurance.
+- **OpenAI GPT / Codex:** Code implementation and debugging.
+
 ## Copyright and license
 
 Original contributions that BingAlpha is entitled to license are available under the [MIT License](LICENSE), with the notice `Copyright (c) 2026 BingAlpha`.
