@@ -546,6 +546,7 @@ void simulateBodies(float dt) {
         if (!body)
             continue;
         Entity &e = entities[i];
+        const b2Vec2 previousPosition = body->GetPosition();
         // FinalBoss SetPosition feeds BasePhysics::OnActorChanged0x11f3f8
         // even while its fixture is inactive. Keep the body at that pose:
         // an old arena-to-new-arena velocity would hit Box2D's128px step cap.
@@ -590,6 +591,9 @@ void simulateBodies(float dt) {
         } else if (target.x != body->GetPosition().x || target.y != body->GetPosition().y ||
                    angle != body->GetAngle())
             body->SetTransform(target, angle);
+        if (enemyCanPress(e.kind))
+            enemyPushVelocity[i] = body->GetLinearVelocity() +
+                                   (1.0f / dt) * (body->GetPosition() - previousPosition);
     }
     for (int i = 0; i < MAX_PROJECTILES; i++) {
         Bullet &b = bullets[i];
@@ -1249,7 +1253,7 @@ void tick(float dt, bool left, bool right) {
     projectilePostStep();
     mechanismsPostStep(dt);
     touchAlternatorPostStepNative(dt);
-    checkPlayerCompression();
+    checkPlayerCompression(dt);
     waterPostStep();
     advanceJumperWaterPose(dt);
     for (int i = 0; i < entityCount; i++)

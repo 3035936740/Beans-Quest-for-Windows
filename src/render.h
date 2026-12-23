@@ -466,9 +466,7 @@ void drawWizardPart(Entity &e, int part, Level *scene = 0) {
     bool left = part >= 3;
     WizardArmPose pose =
         wizardArmPose(Vec{e.state.x, e.state.y}, left, 1, wizardArms[left ? 1 : 0]);
-    drawActor(actor(part == 0 || part == 3 ? 761998489631ULL
-                    : left                 ? 843976466165ULL
-                                           : 866681511178ULL),
+    drawActor(actor(part == 0 || part == 3 ? 761998489631ULL : wizardHandActorId(left)),
               wizardPartRect(part == 0 || part == 3 ? pose.sleeve : pose.hand), "", elapsed, 0,
               false, -1, secretLayerAlpha(e.layer, scene));
 }
@@ -566,12 +564,12 @@ void drawMakerWizardArtwork(Rect body, bool mirror, float age, const char *head,
     WizardArmPose front = wizardArmPose(v(0, 0), true, summoning && frontArm.recoilAge >= .5f ? 2 : 1,
                                        frontArm);
     drawActor(actor(761998489631ULL), wizardPartRect(back.sleeve), "", age, 0, false, -1, alpha);
-    drawActor(actor(866681511178ULL), wizardPartRect(back.hand), "", age, 0, false, -1, alpha);
+    drawActor(actor(wizardHandActorId(false)), wizardPartRect(back.hand), "", age, 0, false, -1, alpha);
     drawActor(actor(MAKER_CLASS_MALMAGOZ), Rect{-64, -80, 64, 80}, "idle", age, 0, false, -1, alpha);
     drawActor(actor(106556998914888ULL), Rect{-53, -38, 43, 90}, head, headAge, 0, false, -1,
               alpha, *head ? ANIMATION_STOP : ANIMATION_LOOP);
     drawActor(actor(761998489631ULL), wizardPartRect(front.sleeve), "", age, 0, false, -1, alpha);
-    drawActor(actor(843976466165ULL), wizardPartRect(front.hand), "", age, 0, false, -1, alpha);
+    drawActor(actor(wizardHandActorId(true)), wizardPartRect(front.hand), "", age, 0, false, -1, alpha);
     glPopMatrix();
 }
 

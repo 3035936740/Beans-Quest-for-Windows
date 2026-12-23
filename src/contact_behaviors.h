@@ -305,7 +305,63 @@ void mechanismsPostStep(float dt) {
     dispatchCampaignPinballDynamicNative();
 }
 
-void checkPlayerCompression() {
+// Capture motion before the solver stops a pushing enemy. Bosses move by
+// SetTransform, which leaves their Box2D velocity at zero.
+b2Vec2 enemyPushVelocity[MAX_ENTITIES];
+
+bool enemyCanPress(Kind kind) {
+    return kind == ENEMY || kind == MAKER_WIZARD || kind == BOSS || kind == TURRET;
+}
+
+// Box2D 2.2 stores local contact points but no world separation.
+float playerCompressionDepth(b2Contact *contact, b2Vec2 normalAB) {
+    const b2Manifold &m = *contact->GetManifold();
+    bool reverse = m.type == b2Manifold::e_faceB;
+    b2Fixture *a = reverse ? contact->GetFixtureB() : contact->GetFixtureA();
+    b2Fixture *b = reverse ? contact->GetFixtureA() : contact->GetFixtureB();
+    b2Vec2 plane = a->GetBody()->GetWorldPoint(m.localPoint);
+    float radii = a->GetShape()->m_radius + b->GetShape()->m_radius;
+    float depth = 0;
+    for (int i = 0; i < m.pointCount; ++i) {
+        b2Vec2 delta = b->GetBody()->GetWorldPoint(m.points[i].localPoint) - plane;
+        depth = maxf(depth, radii - b2Dot(delta, reverse ? -normalAB : normalAB) - b2_linearSlop);
+    }
+    return depth;
+}
+
+bool enemyCrushesPlayer(b2Body *bean, b2Contact *push, b2Vec2 normal, float depth, float dt) {
+    // Require four times the player's weight on BOTH sides. Position-driven
+    // bosses can compress without any velocity impulse, so also model the
+    // residual overlap as a spring reaching that load at 3 pixels.
+    const float threshold = bean->GetMass() * 4 * -nativeWorldGravity * metres;
+    auto force = [dt](b2Contact *c) {
+        float impulse = 0;
+        const b2Manifold *m = c->GetManifold();
+        for (int i = 0; i < m->pointCount; ++i)
+            impulse += m->points[i].normalImpulse;
+        return impulse / dt;
+    };
+    for (b2ContactEdge *edge = bean->GetContactList(); edge; edge = edge->next) {
+        b2Contact *wall = edge->contact;
+        if (edge->other == push->GetFixtureA()->GetBody() ||
+            edge->other == push->GetFixtureB()->GetBody() ||
+            edge->other->GetType() == b2_dynamicBody || !wall->IsEnabled() ||
+            !wall->IsTouching() || !wall->GetManifold()->pointCount ||
+            wall->GetFixtureA()->IsSensor() || wall->GetFixtureB()->IsSensor())
+            continue;
+        b2WorldManifold m;
+        wall->GetWorldManifold(&m);
+        b2Vec2 n = wall->GetFixtureA()->GetBody() == bean ? m.normal : -m.normal;
+        if (b2Dot(normal, n) > -.85f)
+            continue;
+        float wallDepth = playerCompressionDepth(wall, m.normal);
+        if (minf(force(push), force(wall)) >= threshold || depth + wallDepth >= 3 * metres)
+            return true;
+    }
+    return false;
+}
+
+void checkPlayerCompression(float dt) {
     b2Body *bean = bodies[playerIndex];
     if (!bean || deathTimer > 0)
         return;
@@ -329,7 +385,15 @@ void checkPlayerCompression() {
         if (index < 0 || index >= entityCount)
             continue;
         Entity &e = entities[index];
-        if (!e.move || !motionActive(e))
+        if (enemyCanPress(e.kind) && !e.state.gone && bodies[index] == edge->other &&
+            b2Dot(normal, enemyPushVelocity[index]) < -b2_epsilon) {
+            float depth = playerCompressionDepth(contact, manifold.normal);
+            if (enemyCrushesPlayer(bean, contact, normal, depth, dt)) {
+                die();
+                return;
+            }
+        }
+        if (enemyCanPress(e.kind) || !e.move || !motionActive(e))
             continue;
         float direction = e.state.aux < 0 ? -1.0f : 1.0f;
         closingX |= absf(normal.x) > 0.8f && normal.x * e.moveX * direction * e.speed < -1;

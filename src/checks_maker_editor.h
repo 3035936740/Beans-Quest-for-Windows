@@ -340,6 +340,19 @@ void makerWizardChecks() {
     check(independent, "Malmagoz supports all four combinations of shooting and summoning");
     check(mirrored, "Mirrored bosses shoot inward and summon enemies facing into the course");
 
+    bool facing = true;
+    for (int side = 0; side < 2; ++side) {
+        Bullet shot = {};
+        shot.state.active = (side ? left : right) + 1;
+        for (int direction = -1; direction <= 1; ++direction) {
+            Vec aim = wizardHandAim(v(160, 160), v(160 + direction * 96.0f, 80));
+            shot.state.vx = aim.x * 180;
+            shot.state.vy = aim.y * 180;
+            facing &= makerProjectileMirrored(shot) == (direction ? direction > 0 : side != 0);
+        }
+    }
+    check(facing, "Maker Wizard shots face their flight direction on either side and retain vertical facing");
+
     makerSetInt(attack, "maker-fire", 0, levelArena);
     makerSetInt(attack, "maker-summon-group", WIZARD_SUMMON_SPIKES, levelArena);
     l.state.timer = 3.2f;
@@ -638,6 +651,37 @@ void makerWizardSummonCleanupChecks() {
     }
     check(expiryVisible && expiryOffscreen,
           "Maker projectile expiry keeps smoke in view and is silent outside the viewport");
+
+    Entity &bossBody = entities[right];
+    Entity &bean = entities[playerIndex];
+    auto squeeze = [&](bool horizontal, bool free, int steps = 24) {
+        deathTimer = 0;
+        bean.state.x = horizontal ? 384 - bean.hit.r : free ? 100 : 320;
+        bean.state.y = horizontal ? 176 : 128 - bean.hit.b;
+        bean.state.vx = bean.state.vy = 0;
+        bossBody.state.x = horizontal ? bean.state.x + bean.hit.l - bossBody.hit.r - 10 : bean.state.x;
+        bossBody.state.y = horizontal ? bean.state.y : bean.state.y + bean.hit.t - bossBody.hit.b + 10;
+        rebuildPhysics();
+        for (int i = 0; i < steps && !deathTimer; ++i) {
+            if (horizontal)
+                bossBody.state.x += 1;
+            else
+                bossBody.state.y -= 1;
+            simulateBodies(dt);
+            checkPlayerCompression(dt);
+        }
+        return deathTimer > 0;
+    };
+    check(!squeeze(false, true), "A single Wizard contact in open air cannot crush Bean");
+    check(squeeze(false, false), "A descending Maker Wizard crushes Bean against the floor");
+    check(squeeze(true, false), "A sideways Maker Wizard crushes Bean against the wall");
+    // Keep the same fixture geometry and drive it through the ordinary
+    // kinematic enemy path instead of the Wizard SetTransform path.
+    bossBody.kind = ENEMY;
+    bossBody.motion = true;
+    check(!squeeze(true, true, 6), "An approaching enemy cannot crush Bean before contact");
+    check(squeeze(true, false), "A moving enemy can crush Bean against a solid wall");
+    bossBody.kind = MAKER_WIZARD;
 }
 
 void makerSecretAreaChecks() {

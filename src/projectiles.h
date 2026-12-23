@@ -71,6 +71,9 @@ bool makerProjectileMirrored(const Bullet &b) {
     const Entity *owner = projectileOwner(b);
     if (!owner)
         return false;
+    // Aimed shots can cross behind the caster. Vertical shots keep the caster's facing.
+    if (owner->kind == MAKER_WIZARD && absf(b.state.vx) > .001f)
+        return b.state.vx > 0;
     const Props *p = owner->kind == MAKER_WIZARD ? owner->source->behavior("FinalBossBehaviour")
                      : owner->kind == MAKER_WIZARD_LAUNCHER
                          ? owner->source->behavior("FinalBossBulletBehaviour")

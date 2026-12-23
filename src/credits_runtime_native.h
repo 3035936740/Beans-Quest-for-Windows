@@ -619,9 +619,7 @@ void drawCreditsEntity(UiScene &s, Entity &e, int index) {
             bool left = part >= 3;
             WizardArmPose pose = wizardArmPose(Vec{e.state.x, e.state.y}, left, 0,
                                                creditsRuntime.arms[left ? 1 : 0]);
-            drawActor(actor(part == 0 || part == 3 ? 761998489631ULL
-                            : left                 ? 843976466165ULL
-                                                   : 866681511178ULL),
+            drawActor(actor(part == 0 || part == 3 ? 761998489631ULL : wizardHandActorId(left)),
                       wizardPartRect(part == 0 || part == 3 ? pose.sleeve : pose.hand), "", s.age);
         }
         return;

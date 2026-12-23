@@ -69,6 +69,11 @@ Vec wizardHandAim(Vec hand, Vec player) {
     return Vec{dx / length, dy / length};
 }
 
+// The front (left) hand shows the palm. Mirror the assembled pose as a single unit.
+u64 wizardHandActorId(bool front) {
+    return front ? 866681511178ULL : 843976466165ULL;
+}
+
 Rect wizardPartRect(Vec position) {
     return Rect{position.x - 24, position.y - 24, position.x + 24, position.y + 24};
 }
